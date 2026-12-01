@@ -31,7 +31,7 @@ This produces `build/Lanes.app`. `./build.sh --install` also copies it to `~/App
 
 - Launch the app and choose a repository folder (⌘O). Each repository opens in a new tab, and the windows and tabs that were open, with their positions and sizes, come back on the next launch.
 - From a terminal: `open -a Lanes .`
-- `open "lanes://open?repo=/path/to/repo&pr=12"` opens the repository and selects pull request #12 (reloading first if the repository is already open), e.g. right after creating the PR from a script or a coding agent. Without `pr`, it just opens the repository.
+- `open "lanes://open?repo=/path/to/repo&pr=12"` opens the repository and selects pull request #12 (reloading first if the repository is already open), e.g. right after creating the PR from a script or a coding agent. Without `pr`, it just opens the repository. The PR has to be one Lanes shows on the graph, that is, among the 50 most recently updated.
 - ⌘R reloads the history and pull requests (e.g. after committing from the terminal, or to check for new reviews).
 - ⌘+ / ⌘− / ⌘0 make the text bigger, smaller or back to the default size, in every window.
 
