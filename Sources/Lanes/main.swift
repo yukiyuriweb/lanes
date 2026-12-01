@@ -54,7 +54,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         receivedOpenRequest = true
-        urls.forEach { open($0) }
+        for url in urls {
+            if url.scheme == "lanes" { openLink(url) } else { open(url) }
+        }
+    }
+
+    /// Handles `lanes://open?repo=<path>&pr=<number>`: shows the repository and, with `pr`, selects that pull request.
+    private func openLink(_ link: URL) {
+        let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard link.host == "open", let path = items.first(where: { $0.name == "repo" })?.value, !path.isEmpty else { return }
+        let pr = items.first { $0.name == "pr" }?.value.flatMap { Int($0) }
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        Task.detached {
+            let top = Git.topLevel(of: url)
+            await MainActor.run {
+                let window = self.show(url, topLevel: top, placement: .newTab)
+                if let pr, let controller = window?.windowController as? MainWindowController {
+                    controller.revealPullRequest(pr)
+                }
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
