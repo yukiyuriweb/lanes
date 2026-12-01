@@ -61,6 +61,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
     private var shownItem: String?
     /// Where the text pane was scrolled to when it last showed `id`.
     private var lastScroll: (id: String, origin: NSPoint)?
+    /// A pull request number to select once the history and the pull requests have both loaded.
+    private var pendingPR: Int?
     /// The GitHub login `gh` is signed in as; their own reviews and comments don't make a PR unread.
     private var viewer = ""
 
@@ -241,12 +243,37 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         }
     }
 
+    /// Reloads (so a pull request opened moments ago is fetched), then selects pull request `number`:
+    /// its commit in the history and the PR itself in the detail list.
+    func revealPullRequest(_ number: Int) {
+        pendingPR = number
+        reload()
+    }
+
+    private func selectPendingPR() {
+        guard let number = pendingPR, !loadingHistory, !loadingPRs else { return }
+        pendingPR = nil
+        guard let pr = pullRequests.values.joined().first(where: { $0.number == number }),
+              let index = commits.firstIndex(where: { $0.hash == pr.commitHash }) else { return }
+        restoreDetail = (pr.commitHash, .pullRequest(url: pr.url))
+        if commitTable.selectedRow == index {
+            showDetails(commits[index])
+        } else {
+            commitTable.selectRowIndexes([index], byExtendingSelection: false)
+        }
+        // Selecting (synchronously) started loading the commit's details with the PR to select; don't apply it later.
+        restoreDetail = nil
+        commitTable.scrollRowToVisible(index)
+        window?.makeFirstResponder(commitTable)
+    }
+
     private func updateSpinner() {
         if loadingHistory || loadingPRs || !postingReviews.isEmpty { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
     }
 
     private func apply(pullRequests prs: [PullRequest]) {
         pullRequests = Dictionary(grouping: prs, by: \.commitHash)
+        defer { selectPendingPR() }
         let col = commitTable.column(withIdentifier: .description)
         if col >= 0 { commitTable.reloadData(forRowIndexes: IndexSet(integersIn: 0..<commits.count), columnIndexes: [col]) }
 
@@ -266,6 +293,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
     }
 
     private func apply(commits: [Commit], layout: (rows: [GraphRow], width: Int)) {
+        defer { selectPendingPR() }
         // Keep whatever is selected now (it may have changed since the reload started), along with its detail item.
         let hash = commitTable.selectedRow >= 0 && commitTable.selectedRow < self.commits.count
             ? self.commits[commitTable.selectedRow].hash : nil
