@@ -252,6 +252,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
 
     private func selectPendingPR() {
         guard let number = pendingPR, !loadingHistory, !loadingPRs else { return }
+        // Give up if it isn't found, so a later reload (⌘R) doesn't move the selection away from what the user is viewing.
         pendingPR = nil
         guard let pr = pullRequests.values.joined().first(where: { $0.number == number }),
               let index = commits.firstIndex(where: { $0.hash == pr.commitHash }) else { return }
