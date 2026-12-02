@@ -1,9 +1,5 @@
 import AppKit
 
-extension NSToolbarItem.Identifier {
-    static let issuesFilter = Self("issuesFilter")
-}
-
 private extension NSUserInterfaceItemIdentifier {
     static let issue = Self("issue")
 }
@@ -18,17 +14,20 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let empty = EmptyStateView(symbol: "exclamationmark.circle", title: "", message: "")
     private let split = NSSplitView()
-    private let filterMenu = NSMenu()
-    private var filterItem: NSMenuToolbarItem?
-    /// Every issue loaded, and those the filter lets through, in list order.
+    /// Every issue loaded, and those of `repositoryPath`, in list order.
     private var issues: [Issue] = []
     private var shown: [Issue] = []
-    /// The repository (`owner/repo`) whose issues are listed, or nil for all of them.
-    private var filter: String?
+    /// The repositories (top-level paths in the sidebar) each issue came from, by its URL, in sidebar order:
+    /// clones of one GitHub repository share its issues.
+    private var sources: [String: [String]] = [:]
+    /// The repository whose issues are listed, or nil for all of them; set from the sidebar.
+    var repositoryPath: String? {
+        didSet { if oldValue != repositoryPath && isViewLoaded { render() } }
+    }
     private var viewer = ""
-    /// Folder names of the repositories whose issues couldn't be loaded.
+    /// The repositories whose issues couldn't be loaded.
     private var failed: [String] = []
-    /// Issues left out because a repository has more than the query fetches, by `owner/repo`.
+    /// Issues left out because a repository has more than the query fetches, by repository.
     private var hidden: [String: Int] = [:]
     /// Bumped on each load, so an older load can't overwrite a newer one.
     private var issueToken = 0
@@ -177,29 +176,33 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
 
     private func apply(_ results: [(URL, (issues: PullRequest.Nodes<Issue>, viewer: String)?)]) {
         var byURL: [String: Issue] = [:]
+        sources = [:]
         failed = []
         hidden = [:]
-        for (repo, result) in results {
+        // In sidebar order, so an issue shared by clones takes the color of the first.
+        let order = Repositories.sorted
+        for (repo, result) in results.sorted(by: { (order.firstIndex(of: $0.0.path) ?? .max) < (order.firstIndex(of: $1.0.path) ?? .max) }) {
             guard let result else {
-                failed.append(repo.lastPathComponent)
+                failed.append(repo.path)
                 continue
             }
             if !result.viewer.isEmpty { viewer = result.viewer }
             // Two clones of one GitHub repository list its issues once.
-            for issue in result.issues.nodes { byURL[issue.url] = issue }
-            if result.issues.hidden > 0, let first = result.issues.nodes.first { hidden[first.repository] = result.issues.hidden }
+            for issue in result.issues.nodes {
+                byURL[issue.url] = issue
+                sources[issue.url, default: []].append(repo.path)
+            }
+            if result.issues.hidden > 0 { hidden[repo.path] = result.issues.hidden }
         }
-        failed.sort { $0.localizedStandardCompare($1) == .orderedAscending }
         issues = byURL.values.sorted { $0.updatedAt > $1.updatedAt }
-        if let filter, !issues.contains(where: { $0.repository == filter }) { self.filter = nil }
         render()
     }
 
-    /// Lists the issues the filter lets through, keeping the selected one selected (and drawing it again with
+    /// Lists the issues of `repositoryPath` (or all of them), keeping the selected one selected (and drawing it again with
     /// its new data, unless `redrawingDetail` is false).
     private func render(redrawingDetail: Bool = true) {
         let selected = table.selectedRow >= 0 && table.selectedRow < shown.count ? shown[table.selectedRow].url : nil
-        shown = filter.map { f in issues.filter { $0.repository == f } } ?? issues
+        shown = repositoryPath.map { path in issues.filter { sources[$0.url]?.contains(path) ?? false } } ?? issues
         // Reloading and reselecting notify the delegate; the issue is drawn here instead, at most once.
         reselecting = true
         table.reloadData()
@@ -211,12 +214,17 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
             clearText()
         }
         reselecting = false
-        updateFilterItem()
 
+        func name(_ path: String) -> String { (path as NSString).lastPathComponent }
+        let relevant = { (path: String) in self.repositoryPath == nil || self.repositoryPath == path }
+        let failedHere = failed.filter(relevant)
         var lines: [String] = []
-        if !failed.isEmpty { lines.append(String(localized: "Couldn’t load: \(failed.joined(separator: ", "))")) }
-        for (repo, count) in hidden.sorted(by: { $0.key < $1.key }) where filter == nil || filter == repo {
-            lines.append(String(localized: "\(count) older issues of \(repo) are only on GitHub"))
+        if !failedHere.isEmpty {
+            let names = failedHere.map(name).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            lines.append(String(localized: "Couldn’t load: \(names.joined(separator: ", "))"))
+        }
+        for (path, count) in hidden.sorted(by: { name($0.key) < name($1.key) }) where relevant(path) {
+            lines.append(String(localized: "\(count) older issues of \(name(path)) are only on GitHub"))
         }
         notice.stringValue = lines.joined(separator: "\n")
         notice.isHidden = lines.isEmpty
@@ -233,7 +241,7 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
         } else if GitHub.cliPath == nil {
             state = ("exclamationmark.triangle", String(localized: "GitHub CLI is required"),
                      String(localized: "Install GitHub CLI, then run gh auth login --hostname github.com in Terminal and reload."))
-        } else if failed.count == Repositories.paths.count {
+        } else if repositoryPath != nil ? !failedHere.isEmpty : failed.count == Repositories.paths.count {
             state = ("exclamationmark.triangle", String(localized: "Couldn’t load issues"),
                      String(localized: "Check that gh is signed in and that the repositories are on GitHub, then reload."))
         } else {
@@ -311,51 +319,12 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
         NSPasteboard.general.setString(issue.url, forType: .string)
     }
 
-    @objc private func selectFilter(_ sender: NSMenuItem) {
-        filter = sender.representedObject as? String
-        render()
-    }
-
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        if menu === filterMenu {
-            let all = menu.addItem(withTitle: String(localized: "All Repositories"), action: #selector(selectFilter(_:)), keyEquivalent: "")
-            all.state = filter == nil ? .on : .off
-            all.target = self
-            menu.addItem(.separator())
-            let counts = Dictionary(grouping: issues, by: \.repository).mapValues(\.count)
-            for repo in counts.keys.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
-                let item = menu.addItem(withTitle: "\(repo) (\(counts[repo]!))", action: #selector(selectFilter(_:)), keyEquivalent: "")
-                item.representedObject = repo
-                item.state = filter == repo ? .on : .off
-                item.target = self
-            }
-        } else if table.clickedRow >= 0 {
+        if table.clickedRow >= 0 {
             menu.addItem(withTitle: String(localized: "Open on GitHub"), action: #selector(openOnGitHub(_:)), keyEquivalent: "").target = self
             menu.addItem(withTitle: String(localized: "Copy Link"), action: #selector(copyLink(_:)), keyEquivalent: "").target = self
         }
-    }
-
-    // MARK: - Toolbar
-
-    let toolbarItemIdentifiers: [NSToolbarItem.Identifier] = [.issuesFilter]
-
-    func makeToolbarItem(_ identifier: NSToolbarItem.Identifier) -> NSToolbarItem? {
-        guard identifier == .issuesFilter else { return nil }
-        let item = NSMenuToolbarItem(itemIdentifier: identifier)
-        filterMenu.delegate = self
-        item.menu = filterMenu
-        item.label = String(localized: "Repository")
-        item.toolTip = String(localized: "Show the issues of one repository")
-        filterItem = item
-        updateFilterItem()
-        return item
-    }
-
-    /// A filled symbol while the list is narrowed down to one repository.
-    private func updateFilterItem() {
-        let symbol = filter == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
-        filterItem?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: String(localized: "Repository"))
     }
 
     // MARK: - Table
@@ -369,7 +338,9 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
             return c
         }()
         let issue = shown[row]
-        cell.set(issue, unread: SeenIssues.isUnread(issue, viewer: viewer))
+        // Listing one repository's issues, its badge on every row would say nothing.
+        let badge = repositoryPath == nil ? sources[issue.url]?.first.map(Repositories.color(for:)) : nil
+        cell.set(issue, unread: SeenIssues.isUnread(issue, viewer: viewer), badge: badge)
         return cell
     }
 
@@ -380,7 +351,7 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
 }
 
 /// An issue's row, laid out like a message in Mail: a blue dot if unread, the title with a short date at the
-/// top right, and the repository, number and labels below.
+/// top right, and the repository (as a badge in its color), number and labels below.
 @MainActor
 private final class IssueCellView: NSTableCellView {
     private let dot = NSTextField(labelWithString: "●")
@@ -419,7 +390,7 @@ private final class IssueCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func set(_ issue: Issue, unread: Bool) {
+    func set(_ issue: Issue, unread: Bool, badge color: NSColor?) {
         title.font = .systemFont(ofSize: TextSize.pt(13), weight: .semibold)
         date.font = .systemFont(ofSize: TextSize.pt(11))
         detail.font = .systemFont(ofSize: TextSize.pt(11))
@@ -427,12 +398,47 @@ private final class IssueCellView: NSTableCellView {
         dot.isHidden = !unread
         title.stringValue = issue.title
         date.stringValue = shortDate(issue.updatedAt)
-        var parts = ["\(issue.repository) #\(issue.number)"]
+        var parts = ["#\(issue.number)"]
         if !issue.labels.nodes.isEmpty { parts.append(issue.labels.nodes.map(\.name).joined(separator: ", ")) }
         if issue.comments.totalCount ?? 0 > 0 { parts.append("💬 \(issue.comments.totalCount!)") }
-        detail.stringValue = parts.joined(separator: " · ")
-        toolTip = issue.title
+        let font = NSFont.systemFont(ofSize: TextSize.pt(11))
+        let text = NSMutableAttributedString()
+        if let color {
+            // The name alone: the owner is the same for nearly every repository.
+            let name = String(issue.repository.split(separator: "/").last ?? "")
+            text.append(repositoryBadge(name, color: color, font: font))
+            text.append(NSAttributedString(string: " ", attributes: [.font: font]))
+        }
+        text.append(NSAttributedString(string: parts.joined(separator: " · "), attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byTruncatingTail
+        text.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: text.length))
+        detail.attributedStringValue = text
+        toolTip = issue.repository.isEmpty ? issue.title : "\(issue.repository): \(issue.title)"
     }
+}
+
+/// `name` in white on a capsule of `color`, sized to sit in a line of `font`.
+private func repositoryBadge(_ name: String, color: NSColor, font: NSFont) -> NSAttributedString {
+    let textFont = NSFont.systemFont(ofSize: font.pointSize - 1, weight: .semibold)
+    let text = NSAttributedString(string: name, attributes: [.font: textFont, .foregroundColor: NSColor.white])
+    let padding = (x: (textFont.pointSize * 0.6).rounded(), y: (textFont.pointSize * 0.15).rounded())
+    let size = NSSize(width: ceil(text.size().width) + padding.x * 2, height: ceil(textFont.ascender - textFont.descender) + padding.y * 2)
+    let image = NSImage(size: size, flipped: false) { rect in
+        color.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+        // Capitals centered. Without .usesLineFragmentOrigin the rect's origin is the baseline itself, which
+        // draw(at:) would place by the line's height, leading included.
+        let baseline = (rect.height - textFont.capHeight) / 2
+        text.draw(with: NSRect(x: padding.x, y: baseline, width: rect.width, height: rect.height), options: [])
+        return true
+    }
+    image.accessibilityDescription = name
+    let attachment = NSTextAttachment()
+    attachment.image = image
+    // Centered on the line's lowercase letters.
+    attachment.bounds = NSRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
+    return NSAttributedString(attachment: attachment)
 }
 
 /// Formats yesterday as "Yesterday", in the user's language.

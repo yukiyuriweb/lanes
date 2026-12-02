@@ -4,18 +4,22 @@ import AppKit
 @MainActor
 private final class SidebarNode {
     let title: String
-    let symbol: String?
+    let image: NSImage?
     let item: SidebarItem?
     var children: [SidebarNode]
     let toolTip: String?
 
-    init(title: String, symbol: String? = nil, item: SidebarItem? = nil, children: [SidebarNode] = [], toolTip: String? = nil) {
+    init(title: String, symbol: String? = nil, image: NSImage? = nil, item: SidebarItem? = nil, children: [SidebarNode] = [],
+         toolTip: String? = nil) {
         self.title = title
-        self.symbol = symbol
+        self.image = image ?? symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
         self.item = item
         self.children = children
         self.toolTip = toolTip
     }
+
+    /// A section heading, rather than something to show.
+    var isSection: Bool { item == nil }
 }
 
 private extension NSUserInterfaceItemIdentifier {
@@ -64,42 +68,57 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
     }
 
+    /// Whether Issues is open to show its repositories, kept across launches (open at first).
+    private var issuesExpanded: Bool {
+        get { UserDefaults.standard.object(forKey: "sidebarIssuesExpanded") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "sidebarIssuesExpanded") }
+    }
+
     private func rebuild() {
-        let repositories = Repositories.sorted.map { path in
-            SidebarNode(title: (path as NSString).lastPathComponent, symbol: "arrow.triangle.branch",
-                        item: .repository(path), toolTip: (path as NSString).abbreviatingWithTildeInPath)
-        }
+        let paths = Repositories.sorted
+        func name(_ path: String) -> String { (path as NSString).lastPathComponent }
+        func tip(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
+        let issues = SidebarNode(title: String(localized: "Issues"), symbol: "exclamationmark.circle", item: .issues(nil),
+                                 children: paths.map {
+                                     SidebarNode(title: name($0), image: Repositories.icon(for: $0), item: .issues($0), toolTip: tip($0))
+                                 })
         sections = [
             SidebarNode(title: String(localized: "GitHub"), children: [
                 SidebarNode(title: String(localized: "Activity"), symbol: "chart.bar.xaxis", item: .activity),
-                SidebarNode(title: String(localized: "Issues"), symbol: "exclamationmark.circle", item: .issues),
+                issues,
             ]),
-            SidebarNode(title: String(localized: "Repositories"), children: repositories),
+            SidebarNode(title: String(localized: "Repositories"), children: paths.map {
+                SidebarNode(title: name($0), image: Repositories.icon(for: $0), item: .repository($0), toolTip: tip($0))
+            }),
         ]
         selectingFromCode = true
         outline.reloadData()
         for section in sections { outline.expandItem(section) }
+        if issuesExpanded { outline.expandItem(issues) }
         selectingFromCode = false
         select(selection)
     }
 
     private func repositoriesChanged() {
-        // A repository removed from the list can't stay selected.
-        if case .repository(let path) = selection, !Repositories.paths.contains(path) {
-            selection = nil
-            rebuild()
-            onSelect?(nil)
-        } else {
-            rebuild()
-        }
+        // A repository removed from the list can't stay selected; its issues give way to all issues.
+        guard let path = selection?.repositoryPath, !Repositories.paths.contains(path) else { return rebuild() }
+        if case .issues = selection { selection = .issues(nil) } else { selection = nil }
+        rebuild()
+        onSelect?(selection)
     }
 
     /// Selects `item` without telling the window, which asked for it.
     func select(_ item: SidebarItem?) {
         selection = item
         _ = view
-        let row = node(for: item).map { outline.row(forItem: $0) } ?? -1
         selectingFromCode = true
+        // One repository's issues are a row inside Issues, which may be collapsed; open it (without
+        // remembering that as the user's choice) so the row can be selected.
+        // (The outline view knows no parent for a row inside a collapsed one, so look in the model.)
+        if let node = node(for: item), let parent = sections.flatMap(\.children).first(where: { $0.children.contains { $0 === node } }) {
+            outline.expandItem(parent)
+        }
+        let row = node(for: item).map { outline.row(forItem: $0) } ?? -1
         if row >= 0 {
             outline.selectRowIndexes([row], byExtendingSelection: false)
             outline.scrollRowToVisible(row)
@@ -111,7 +130,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private func node(for item: SidebarItem?) -> SidebarNode? {
         guard let item else { return nil }
-        return sections.flatMap(\.children).first { $0.item == item }
+        let rows = sections.flatMap(\.children)
+        return (rows + rows.flatMap(\.children)).first { $0.item == item }
     }
 
     // MARK: - Outline view
@@ -125,23 +145,33 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        (item as? SidebarNode)?.item == nil
+        guard let node = item as? SidebarNode else { return false }
+        return node.isSection || !node.children.isEmpty
     }
 
     func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
-        (item as? SidebarNode)?.item == nil
+        (item as? SidebarNode)?.isSection ?? false
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
-        (item as? SidebarNode)?.item != nil
+        !((item as? SidebarNode)?.isSection ?? true)
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) { rememberIssuesExpansion(notification) }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) { rememberIssuesExpansion(notification) }
+
+    private func rememberIssuesExpansion(_ notification: Notification) {
+        guard !selectingFromCode, let node = notification.userInfo?["NSObject"] as? SidebarNode, node.item == .issues(nil) else { return }
+        issuesExpanded = outline.isItemExpanded(node)
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? SidebarNode else { return nil }
-        let id: NSUserInterfaceItemIdentifier = node.item == nil ? .heading : .row
+        let id: NSUserInterfaceItemIdentifier = node.isSection ? .heading : .row
         let cell = outlineView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView ?? makeCell(id)
         cell.textField?.stringValue = node.title
-        cell.imageView?.image = node.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        cell.imageView?.image = node.image
         cell.toolTip = node.toolTip
         return cell
     }

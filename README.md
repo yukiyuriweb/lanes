@@ -43,7 +43,7 @@ The most recent 20,000 commits across all local branches, remote branches and ta
 
 ## Issues
 
-Select **Issues** in the sidebar to see the open issues of every repository in the sidebar, most recently updated first. Use the filter button in the toolbar to show one repository's issues, and ⌘R to refresh. Select an issue to read its description and comments; double-click it to open it on GitHub, or right-click to copy its link. A blue dot marks issues with a comment (or opened by someone else) you haven't read yet.
+Select **Issues** in the sidebar to see the open issues of every repository in the sidebar, most recently updated first, each with a badge in its repository's color. Open **Issues** to pick one repository and see only its issues; ⌘R refreshes. Each repository keeps its color, shown as its icon in the sidebar. Select an issue to read its description and comments; double-click it to open it on GitHub, or right-click to copy its link. A blue dot marks issues with a comment (or opened by someone else) you haven't read yet.
 
 Issues come from GitHub through the [GitHub CLI](https://cli.github.com), up to the 100 most recently updated per repository. Repositories that aren't on GitHub, or that `gh` can't read, are listed below the issues.
 

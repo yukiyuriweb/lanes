@@ -3,14 +3,15 @@ import AppKit
 /// What a window shows, picked in its sidebar.
 enum SidebarItem: Hashable {
     case activity
-    case issues
+    /// The open issues of one repository (its top-level directory's path), or of all of them.
+    case issues(String?)
     case repository(String)   // the top-level directory's path
 
     /// How a window's tabs are saved. Paths start with "/", so they can't be taken for "activity" or "issues".
     var saved: String {
         switch self {
         case .activity: return "activity"
-        case .issues: return "issues"
+        case .issues(let path): return path.map { "issues:" + $0 } ?? "issues"
         case .repository(let path): return path
         }
     }
@@ -18,9 +19,18 @@ enum SidebarItem: Hashable {
     init?(saved: String) {
         switch saved {
         case "activity": self = .activity
-        case "issues": self = .issues
+        case "issues": self = .issues(nil)
+        case _ where saved.hasPrefix("issues:/"): self = .issues(String(saved.dropFirst("issues:".count)))
         case _ where saved.hasPrefix("/"): self = .repository(saved)
         default: return nil
+        }
+    }
+
+    /// The repository it's about, if any.
+    var repositoryPath: String? {
+        switch self {
+        case .activity, .issues(nil): return nil
+        case .issues(let path?), .repository(let path): return path
         }
     }
 }
@@ -54,7 +64,47 @@ enum Repositories {
 
     static func remove(_ path: String) {
         UserDefaults.standard.set(paths.filter { $0 != path }, forKey: key)
+        var colors = savedColors
+        colors[path] = nil
+        UserDefaults.standard.set(colors, forKey: colorKey)
         NotificationCenter.default.post(name: didChange, object: nil)
+    }
+
+    // MARK: Colors
+
+    /// Colors that read well with white text on them, in light and dark mode.
+    private static let palette: [NSColor] = [.systemBlue, .systemOrange, .systemGreen, .systemPurple, .systemPink, .systemTeal,
+                                             .systemIndigo, .systemRed, .systemBrown, .systemCyan, .systemMint]
+    private static let colorKey = "repositoryColors"
+    private static var savedColors: [String: Int] { UserDefaults.standard.dictionary(forKey: colorKey) as? [String: Int] ?? [:] }
+
+    /// The repository's color: picked once, the one fewest other repositories have, and kept from then on, so a
+    /// repository keeps its color as others come and go.
+    static func color(for path: String) -> NSColor {
+        var colors = savedColors
+        if let index = colors[path], palette.indices.contains(index) { return palette[index] }
+        let inUse = paths.compactMap { colors[$0] }
+        let index = palette.indices.min { a, b in inUse.filter { $0 == a }.count < inUse.filter { $0 == b }.count }!
+        colors[path] = index
+        UserDefaults.standard.set(colors, forKey: colorKey)
+        return palette[index]
+    }
+
+    /// A rounded square in the repository's color with its initial, like an app's icon for it.
+    static func icon(for path: String, size: CGFloat = 18) -> NSImage {
+        let color = color(for: path)
+        let initial = String((path as NSString).lastPathComponent.first.map(Character.init) ?? "?").uppercased()
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            let shape = NSBezierPath(roundedRect: rect, xRadius: size * 0.27, yRadius: size * 0.27)
+            NSGradient(starting: color.blended(withFraction: 0.25, of: .white) ?? color, ending: color)?.draw(in: shape, angle: -90)
+            let font = NSFont.systemFont(ofSize: size * 0.58, weight: .bold)
+            let text = NSAttributedString(string: initial, attributes: [.font: font, .foregroundColor: NSColor.white])
+            let bounds = text.size()
+            text.draw(at: NSPoint(x: rect.midX - bounds.width / 2, y: rect.midY - bounds.height / 2))
+            return true
+        }
+        image.accessibilityDescription = (path as NSString).lastPathComponent
+        return image
     }
 }
 
@@ -158,8 +208,14 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
         content(for: .repository(path)) as? RepositoryViewController
     }
 
+    /// Every scope of Issues shares one view, so the issues load once per window.
+    private func key(_ item: SidebarItem) -> SidebarItem {
+        if case .issues = item { return .issues(nil) }
+        return item
+    }
+
     private func content(for item: SidebarItem) -> ContentController {
-        if let existing = contents[item] { return existing }
+        if let existing = contents[key(item)] { return existing }
         let made: ContentController
         switch item {
         case .activity: made = ActivityViewController()
@@ -167,10 +223,10 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
         case .repository(let path): made = RepositoryViewController(repository: URL(fileURLWithPath: path))
         }
         made.loadingDidChange = { [weak self, weak made] in
-            guard let self, let made, self.selection.flatMap({ self.contents[$0] }) === made else { return }
+            guard let self, let made, self.current === made else { return }
             self.updateSpinner()
         }
-        contents[item] = made
+        contents[key(item)] = made
         return made
     }
 
@@ -180,6 +236,7 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
         contents = contents.filter { if case .repository(let path) = $0.key { return listed.contains(path) } else { return true } }
         selection = item
         let shown = item.map(content(for:))
+        if case .issues(let path) = item { (shown as? IssuesViewController)?.repositoryPath = path }
         container.show(shown ?? PlaceholderViewController(), extendsUnderToolbar: shown is RepositoryViewController)
         switch item {
         case .repository(let path):
@@ -192,9 +249,9 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
             window?.title = String(localized: "GitHub Activity")
             window?.subtitle = ""
             window?.representedURL = nil
-        case .issues:
+        case .issues(let path):
             window?.title = String(localized: "Issues")
-            window?.subtitle = ""
+            window?.subtitle = path.map { ($0 as NSString).lastPathComponent } ?? ""
             window?.representedURL = nil
         case nil:
             window?.title = "Lanes"
@@ -205,7 +262,7 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
         updateSpinner()
     }
 
-    private var current: ContentController? { selection.flatMap { contents[$0] } }
+    private var current: ContentController? { selection.flatMap { contents[key($0)] } }
 
     private func updateSpinner() {
         if current?.isLoading == true { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
@@ -248,7 +305,7 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, .activityDays, .issuesFilter, .loading, .reload]
+        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, .activityDays, .loading, .reload]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,

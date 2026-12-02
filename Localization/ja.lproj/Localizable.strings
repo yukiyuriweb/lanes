@@ -139,11 +139,7 @@
 "Couldn’t load issues" = "issue を読み込めませんでした";
 "Check that gh is signed in and that the repositories are on GitHub, then reload." = "gh にサインインしているか、リポジトリが GitHub にあるかを確かめてから再読み込みしてください。";
 "No Open Issues" = "未完了の issue はありません";
-"All Repositories" = "すべてのリポジトリ";
 "Copy Link" = "リンクをコピー";
-"Repository" = "リポジトリ";
-"Show the issues of one repository" = "1 つのリポジトリの issue だけを表示";
-
 /* Repository detail picker */
 "PR #%lld" = "PR #%lld";
 "The commit’s message, author and parents" = "コミットのメッセージ・作成者・親コミット";
