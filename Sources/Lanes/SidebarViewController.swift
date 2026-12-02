@@ -94,17 +94,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         selectingFromCode = true
         outline.reloadData()
         for section in sections { outline.expandItem(section) }
-        // Showing one repository's issues keeps them in view.
-        if issuesExpanded || selection?.repositoryPath != nil && selection != selection.flatMap(repositoryItem) {
-            outline.expandItem(issues)
-        }
+        if issuesExpanded { outline.expandItem(issues) }
         selectingFromCode = false
         select(selection)
-    }
-
-    private func repositoryItem(_ item: SidebarItem) -> SidebarItem? {
-        if case .repository = item { return item }
-        return nil
     }
 
     private func repositoriesChanged() {
@@ -119,8 +111,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func select(_ item: SidebarItem?) {
         selection = item
         _ = view
-        let row = node(for: item).map { outline.row(forItem: $0) } ?? -1
         selectingFromCode = true
+        // One repository's issues are a row inside Issues, which may be collapsed; open it (without
+        // remembering that as the user's choice) so the row can be selected.
+        // (The outline view knows no parent for a row inside a collapsed one, so look in the model.)
+        if let node = node(for: item), let parent = sections.flatMap(\.children).first(where: { $0.children.contains { $0 === node } }) {
+            outline.expandItem(parent)
+        }
+        let row = node(for: item).map { outline.row(forItem: $0) } ?? -1
         if row >= 0 {
             outline.selectRowIndexes([row], byExtendingSelection: false)
             outline.scrollRowToVisible(row)
