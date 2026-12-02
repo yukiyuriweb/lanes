@@ -18,7 +18,7 @@ Lanes is a read-only, native macOS viewer for Git history (Swift + AppKit, no de
 
 ## Conventions in the code
 
-- **One kind of window.** `LanesWindowController` holds a collapsible sidebar (`SidebarViewController`) and shows the selected `SidebarItem` next to it. Each item's view is a `ContentController` (`RepositoryViewController`, `ActivityViewController`), which reloads on ⌘R, reports loading for the toolbar's spinner and can add its own toolbar items. The repositories in the sidebar live in `Repositories` (UserDefaults), shared by every window.
+- **One kind of window.** `LanesWindowController` holds a collapsible sidebar (`SidebarViewController`) and shows the selected `SidebarItem` next to it. Each item's view is a `ContentController` (`RepositoryViewController`, `ActivityViewController`, `IssuesViewController`), which reloads on ⌘R, reports loading for the toolbar's spinner and can add its own toolbar items. The repositories in the sidebar live in `Repositories` (UserDefaults), shared by every window.
 - **Run git only through `Git.run`.** It sets `core.quotepath=false` and `log.showSignature=false`, and `run(_:in:limit:)` stops reading (and kills git) past a byte limit. Use the limit for anything whose output can be huge, such as diffs.
 - **Never run git on the main thread.** Git can block indefinitely, e.g. on a macOS privacy prompt when its config lives in a protected or cloud-synced folder, and that would freeze the UI. Use `Task.detached` and come back with `MainActor.run`.
 - **Guard every async result with a generation token** (`loadToken`, `detailToken`, `textToken`, `prToken`), so that a slower, older request can't overwrite a newer one. A new async flow gets its own token.

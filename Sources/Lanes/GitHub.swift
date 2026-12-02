@@ -115,6 +115,52 @@ enum SeenActivity {
     private static func entry(_ pr: PullRequest, _ viewer: String) -> String { viewer + " " + pr.url }
 }
 
+struct Issue: Decodable {
+    struct Label: Decodable { let name: String }
+
+    let number: Int
+    let title: String
+    let url: String
+    let author: PullRequest.Author?
+    let createdAt: Date
+    let updatedAt: Date
+    let body: String
+    let labels: PullRequest.Nodes<Label>
+    let comments: PullRequest.Nodes<PullRequest.Comment>
+
+    /// `owner/repo`, from https://github.com/<owner>/<repo>/issues/<n>.
+    var repository: String {
+        let parts = URL(string: url)?.pathComponents ?? []
+        return parts.count >= 3 ? "\(parts[1])/\(parts[2])" : ""
+    }
+
+    /// When someone other than `viewer` opened it or last commented, or nil if nobody else has.
+    func lastActivity(excluding viewer: String) -> Date? {
+        let opened = author?.login == viewer ? nil : createdAt
+        return (comments.nodes.compactMap { $0.author?.login == viewer ? nil : $0.createdAt } + [opened].compactMap { $0 }).max()
+    }
+}
+
+/// Remembers, per issue, the latest activity the user has looked at, to mark issues with newer activity.
+enum SeenIssues {
+    private static let key = "seenIssueActivity"
+
+    static func isUnread(_ issue: Issue, viewer: String) -> Bool {
+        guard let last = issue.lastActivity(excluding: viewer) else { return false }
+        let seen = (UserDefaults.standard.dictionary(forKey: key)?[entry(issue, viewer)] as? Double).map(Date.init(timeIntervalSince1970:))
+        return seen.map { last > $0 } ?? true
+    }
+
+    static func markSeen(_ issue: Issue, viewer: String) {
+        guard let last = issue.lastActivity(excluding: viewer) else { return }
+        var seen = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        seen[entry(issue, viewer)] = last.timeIntervalSince1970
+        UserDefaults.standard.set(seen, forKey: key)
+    }
+
+    private static func entry(_ issue: Issue, _ viewer: String) -> String { viewer + " " + issue.url }
+}
+
 /// Reads pull requests through the `gh` CLI, which handles authentication and finds the GitHub repository from the remotes.
 enum GitHub {
     private static let query = """
@@ -159,6 +205,43 @@ enum GitHub {
         guard let response = try? decoder.decode(Response.self, from: data).data, let repository = response.repository
         else { return nil }
         return (repository.pullRequests.nodes, response.viewer.login)
+    }
+
+    private static let issueQuery = """
+        query($owner: String!, $repo: String!) {
+          viewer { login }
+          repository(owner: $owner, name: $repo) {
+            issues(first: 100, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+              totalCount
+              nodes {
+                number title url author { login } createdAt updatedAt body
+                labels(first: 10) { totalCount nodes { name } }
+                comments(last: 50) { totalCount nodes { author { login } body createdAt } }
+              }
+            }
+          }
+        }
+        """
+
+    /// The repository's open issues, most recently updated first (up to 100, with the total), and the signed-in
+    /// user's login, or nil when `gh` is missing, not signed in, or the repository isn't on GitHub.
+    static func issues(in repo: URL) -> (issues: PullRequest.Nodes<Issue>, viewer: String)? {
+        guard let data = gh(["api", "graphql", "-f", "query=\(issueQuery)", "-F", "owner={owner}", "-F", "repo={repo}"], in: repo)
+        else { return nil }
+
+        struct Response: Decodable {
+            struct Data: Decodable {
+                struct Repository: Decodable { let issues: PullRequest.Nodes<Issue> }
+                let viewer: PullRequest.Author
+                let repository: Repository?
+            }
+            let data: Data
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let response = try? decoder.decode(Response.self, from: data).data, let repository = response.repository
+        else { return nil }
+        return (repository.issues, response.viewer.login)
     }
 
     /// GitHub's emoji shortcodes, each with the URL of its image, or nil when `gh` can't reach GitHub.

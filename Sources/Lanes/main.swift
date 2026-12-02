@@ -51,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let selected = w.tabs.indices.contains(w.selected) ? w.tabs[w.selected] : nil
                 w.tabs = w.tabs.filter { tab in
                     switch SidebarItem(saved: tab) {
-                    case .activity?: return true
+                    case .activity?, .issues?: return true
                     case .repository(let path)?: return FileManager.default.fileExists(atPath: path)
                     case nil: return false
                     }

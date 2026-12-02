@@ -130,5 +130,18 @@
 "Remove from Sidebar" = "サイドバーから削除";
 "Add Repository…" = "リポジトリを追加…";
 "No Selection" = "選択なし";
-"Choose a repository or GitHub Activity in the sidebar." = "サイドバーでリポジトリか GitHub アクティビティを選んでください。";
+"Choose an item in the sidebar." = "サイドバーで項目を選んでください。";
 "Day" = "日付";
+
+/* Issues */
+"Couldn’t load: %@" = "読み込めませんでした: %@";
+"%lld older issues of %@ are only on GitHub" = "%2$@ の古い issue %1$lld 件は GitHub でのみ表示";
+"No Repositories" = "リポジトリがありません";
+"Add a repository to the sidebar to see its issues." = "サイドバーにリポジトリを追加すると、その issue が表示されます。";
+"Couldn’t load issues" = "issue を読み込めませんでした";
+"Check that gh is signed in and that the repositories are on GitHub, then reload." = "gh にサインインしているか、リポジトリが GitHub にあるかを確かめてから再読み込みしてください。";
+"No Open Issues" = "未完了の issue はありません";
+"All Repositories" = "すべてのリポジトリ";
+"Copy Link" = "リンクをコピー";
+"Repository" = "リポジトリ";
+"Show the issues of one repository" = "1 つのリポジトリの issue だけを表示";

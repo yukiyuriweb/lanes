@@ -72,6 +72,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         sections = [
             SidebarNode(title: String(localized: "GitHub"), children: [
                 SidebarNode(title: String(localized: "Activity"), symbol: "chart.bar.xaxis", item: .activity),
+                SidebarNode(title: String(localized: "Issues"), symbol: "exclamationmark.circle", item: .issues),
             ]),
             SidebarNode(title: String(localized: "Repositories"), children: repositories),
         ]

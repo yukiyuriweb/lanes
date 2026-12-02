@@ -3,18 +3,25 @@ import AppKit
 /// What a window shows, picked in its sidebar.
 enum SidebarItem: Hashable {
     case activity
+    case issues
     case repository(String)   // the top-level directory's path
 
-    /// How a window's tabs are saved. Paths start with "/", so they can't be taken for "activity".
+    /// How a window's tabs are saved. Paths start with "/", so they can't be taken for "activity" or "issues".
     var saved: String {
         switch self {
         case .activity: return "activity"
+        case .issues: return "issues"
         case .repository(let path): return path
         }
     }
 
     init?(saved: String) {
-        if saved == "activity" { self = .activity } else if saved.hasPrefix("/") { self = .repository(saved) } else { return nil }
+        switch saved {
+        case "activity": self = .activity
+        case "issues": self = .issues
+        case _ where saved.hasPrefix("/"): self = .repository(saved)
+        default: return nil
+        }
     }
 }
 
@@ -156,6 +163,7 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
         let made: ContentController
         switch item {
         case .activity: made = ActivityViewController()
+        case .issues: made = IssuesViewController()
         case .repository(let path): made = RepositoryViewController(repository: URL(fileURLWithPath: path))
         }
         made.loadingDidChange = { [weak self, weak made] in
@@ -182,6 +190,10 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
             window?.representedURL = url
         case .activity:
             window?.title = String(localized: "GitHub Activity")
+            window?.subtitle = ""
+            window?.representedURL = nil
+        case .issues:
+            window?.title = String(localized: "Issues")
             window?.subtitle = ""
             window?.representedURL = nil
         case nil:
@@ -236,7 +248,7 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, .activityDays, .loading, .reload]
+        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, .activityDays, .issuesFilter, .loading, .reload]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
@@ -295,25 +307,49 @@ private final class ContentContainerViewController: NSViewController {
 @MainActor
 private final class PlaceholderViewController: NSViewController {
     override func loadView() {
-        let image = NSImageView(image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)!)
+        view = EmptyStateView(symbol: "sidebar.left", title: String(localized: "No Selection"),
+                              message: String(localized: "Choose an item in the sidebar."))
+    }
+}
+
+/// A centered symbol, title and message, for a view with nothing to show (like SwiftUI's ContentUnavailableView).
+@MainActor
+final class EmptyStateView: NSView {
+    private let title = NSTextField(labelWithString: "")
+    private let message = NSTextField(wrappingLabelWithString: "")
+    private let image = NSImageView()
+
+    init(symbol: String, title: String, message: String) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         image.symbolConfiguration = .init(pointSize: 40, weight: .regular)
         image.contentTintColor = .tertiaryLabelColor
-        let title = NSTextField(labelWithString: String(localized: "No Selection"))
-        title.font = .preferredFont(forTextStyle: .title2)
-        let message = NSTextField(labelWithString: String(localized: "Choose a repository or GitHub Activity in the sidebar."))
-        message.font = .preferredFont(forTextStyle: .body)
-        message.textColor = .secondaryLabelColor
-        let stack = NSStackView(views: [image, title, message])
+        self.title.font = .preferredFont(forTextStyle: .title2)
+        self.title.alignment = .center
+        self.message.font = .preferredFont(forTextStyle: .body)
+        self.message.textColor = .secondaryLabelColor
+        self.message.alignment = .center
+        self.message.isSelectable = false
+        let stack = NSStackView(views: [image, self.title, self.message])
         stack.orientation = .vertical
         stack.spacing = 8
         stack.setCustomSpacing(14, after: image)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-        root.addSubview(stack)
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: root.centerYAnchor),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -40),
+            self.message.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
         ])
-        view = root
+        set(symbol: symbol, title: title, message: message)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func set(symbol: String, title: String, message: String) {
+        image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        self.title.stringValue = title
+        self.message.stringValue = message
+        self.message.isHidden = message.isEmpty
     }
 }
