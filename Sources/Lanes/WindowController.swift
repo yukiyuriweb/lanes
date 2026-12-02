@@ -217,11 +217,12 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
 
     // MARK: - Toolbar
 
-    /// The selected item's own toolbar items go between the flexible space and the loading indicator.
+    /// The selected item's own toolbar items go between the content's flexible space and the loading indicator.
     private func updateToolbar() {
         guard let toolbar = window?.toolbar else { return }
         let ids = toolbar.items.map(\.itemIdentifier)
-        guard let start = ids.firstIndex(of: .flexibleSpace), let end = ids.firstIndex(of: .loading) else { return }
+        guard let separator = ids.firstIndex(of: .sidebarTrackingSeparator),
+              let start = ids[separator...].firstIndex(of: .flexibleSpace), let end = ids.firstIndex(of: .loading) else { return }
         let wanted = current?.toolbarItemIdentifiers ?? []
         guard Array(ids[(start + 1)..<end]) != wanted else { return }
         for i in stride(from: end - 1, to: start, by: -1) { toolbar.removeItem(at: i) }
@@ -229,7 +230,9 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace] + (current?.toolbarItemIdentifiers ?? []) + [.loading, .reload]
+        // The sidebar button sits at the sidebar's trailing edge, as in SwiftUI's NavigationSplitView.
+        [.flexibleSpace, .toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace]
+            + (current?.toolbarItemIdentifiers ?? []) + [.loading, .reload]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
