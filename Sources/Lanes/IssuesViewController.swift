@@ -36,6 +36,8 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
     private var loaded = false
     /// Set when the sidebar's repositories change while the list isn't on screen.
     private var stale = false
+    /// Set while `render` reloads the list and selects the same issue again.
+    private var reselecting = false
     private let proseWidth: CGFloat = 760
     var loadingDidChange: (() -> Void)?
 
@@ -155,7 +157,7 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
         let token = issueToken
         let repos = Repositories.paths.map { URL(fileURLWithPath: $0) }
         loading = true
-        render()
+        render(redrawingDetail: false)   // the data hasn't changed yet
         Task.detached {
             if let first = repos.first { Emoji.load(in: first) }   // so the first rendering shows :+1: as 👍
             // Each repository on its own, all at once; one that fails doesn't hold up or hide the others.
@@ -193,18 +195,22 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
         render()
     }
 
-    /// Lists the issues the filter lets through, keeping the selected one selected.
-    private func render() {
+    /// Lists the issues the filter lets through, keeping the selected one selected (and drawing it again with
+    /// its new data, unless `redrawingDetail` is false).
+    private func render(redrawingDetail: Bool = true) {
         let selected = table.selectedRow >= 0 && table.selectedRow < shown.count ? shown[table.selectedRow].url : nil
         shown = filter.map { f in issues.filter { $0.repository == f } } ?? issues
+        // Reloading and reselecting notify the delegate; the issue is drawn here instead, at most once.
+        reselecting = true
         table.reloadData()
         if let selected, let row = shown.firstIndex(where: { $0.url == selected }) {
             table.selectRowIndexes([row], byExtendingSelection: false)
-            showIssue(shown[row])
+            if redrawingDetail { showIssue(shown[row]) }
         } else {
             table.deselectAll(nil)
             clearText()
         }
+        reselecting = false
         updateFilterItem()
 
         var lines: [String] = []
@@ -368,6 +374,7 @@ final class IssuesViewController: NSViewController, ContentController, NSTableVi
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !reselecting else { return }
         if let issue = issue(at: table.selectedRow) { showIssue(issue) } else { clearText() }
     }
 }
@@ -428,17 +435,20 @@ private final class IssueCellView: NSTableCellView {
     }
 }
 
+/// Formats yesterday as "Yesterday", in the user's language.
+private let relativeDay: DateFormatter = {
+    let f = DateFormatter()
+    f.dateStyle = .medium
+    f.timeStyle = .none
+    f.doesRelativeDateFormatting = true
+    return f
+}()
+
 /// A date as Mail shows it in a list: the time today, then "Yesterday", the weekday within a week, else the date.
 func shortDate(_ date: Date, now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) -> String {
     if calendar.isDate(date, inSameDayAs: now) { return date.formatted(date: .omitted, time: .shortened) }
     let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
-    if days == 1 {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .none
-        f.doesRelativeDateFormatting = true
-        return f.string(from: date)
-    }
+    if days == 1 { return relativeDay.string(from: date) }
     if days > 1 && days < 7 { return date.formatted(.dateTime.weekday(.wide)) }
     return date.formatted(date: .numeric, time: .omitted)
 }
