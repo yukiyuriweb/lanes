@@ -82,7 +82,6 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
     private let spinner = NSProgressIndicator()
     /// The views of the items shown so far, so going back to one keeps where it was.
     private var contents: [SidebarItem: ContentController] = [:]
-    private var sidebarCollapse: NSKeyValueObservation?
     private(set) var selection: SidebarItem?
     var onClose: (() -> Void)?
     /// Called when the user picks another item, so the app can save it.
@@ -107,19 +106,8 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
         split.addSplitViewItem(sidebarItem)
         let contentItem = NSSplitViewItem(viewController: container)
         contentItem.minimumThickness = 460
-        // Lets the sidebar float over the content as a glass pane, as in macOS 26's own apps, instead of
-        // sitting beside it; the content keeps clear of it through its safe area.
-        contentItem.automaticallyAdjustsSafeAreaInsets = true
         split.addSplitViewItem(contentItem)
         split.splitView.autosaveName = "Sidebar"
-        // The content's safe area follows the sidebar, but changing it doesn't lay the content out again.
-        NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: split.splitView,
-                                               queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.container.placeContent() }
-        }
-        sidebarCollapse = sidebarItem.observe(\.isCollapsed) { [weak self] _, _ in
-            DispatchQueue.main.async { self?.container.placeContent() }
-        }
         window.contentViewController = split
         window.setContentSize(NSSize(width: 1200, height: 800))
 
@@ -272,14 +260,11 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
     }
 }
 
-/// Holds the selected item's view, clear of the sidebar floating over its leading edge. Views that start
-/// with a scroll view go under the toolbar, which they make room for themselves; the others are placed below it.
-/// The view is placed by frame rather than constraints: tying it to the safe area, which follows the window's
-/// width, would let the constraints grow the window without end.
+/// Holds the selected item's view. Views that start with a scroll view go under the toolbar, which they
+/// make room for themselves; the others are placed below it.
 @MainActor
 private final class ContentContainerViewController: NSViewController {
     private var shown: NSViewController?
-    private var extendsUnderToolbar = false
 
     override func loadView() { view = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700)) }
 
@@ -290,29 +275,16 @@ private final class ContentContainerViewController: NSViewController {
             shown.removeFromParent()
         }
         shown = controller
-        self.extendsUnderToolbar = extendsUnderToolbar
         addChild(controller)
-        controller.view.translatesAutoresizingMaskIntoConstraints = true
-        view.addSubview(controller.view)
-        placeContent()
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        placeContent()
-    }
-
-    func placeContent() {
-        guard let child = shown?.view else { return }
-        let insets = view.safeAreaInsets
-        var frame = view.bounds
-        frame.origin.x += insets.left
-        frame.size.width = max(frame.width - insets.left - insets.right, 0)
-        if !extendsUnderToolbar {
-            // Not flipped: the toolbar is at the top, at the high y values.
-            frame.size.height = max(frame.height - insets.top, 0)
-        }
-        if child.frame != frame { child.frame = frame }
+        let child = controller.view
+        child.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(child)
+        NSLayoutConstraint.activate([
+            child.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            child.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            child.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            child.topAnchor.constraint(equalTo: extendsUnderToolbar ? view.topAnchor : view.safeAreaLayoutGuide.topAnchor),
+        ])
     }
 }
 
