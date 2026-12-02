@@ -427,9 +427,10 @@ private func repositoryBadge(_ name: String, color: NSColor, font: NSFont) -> NS
     let image = NSImage(size: size, flipped: false) { rect in
         color.setFill()
         NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
-        // Capitals centered; draw(at:) takes the bottom of the line, which sits the descender below the baseline.
-        let baseline = ((rect.height - textFont.capHeight) / 2).rounded()
-        text.draw(at: NSPoint(x: padding.x, y: baseline + textFont.descender))
+        // Capitals centered. Without .usesLineFragmentOrigin the rect's origin is the baseline itself, which
+        // draw(at:) would place by the line's height, leading included.
+        let baseline = (rect.height - textFont.capHeight) / 2
+        text.draw(with: NSRect(x: padding.x, y: baseline, width: rect.width, height: rect.height), options: [])
         return true
     }
     image.accessibilityDescription = name
