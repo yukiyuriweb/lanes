@@ -44,7 +44,11 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
     /// Set when the user picks something in the detail pane while it loads, so a restore doesn't override it.
     /// Once loaded, it tells whether the selection was picked or restored rather than the default.
     private var detailTouched = false
-    private var summary: CommitSummary?
+    private var summary: CommitSummary? {
+        didSet { fileStats = Dictionary((summary?.files ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first }) }
+    }
+    /// The summary's line counts by path, for the file rows.
+    private var fileStats: [String: CommitSummary.FileStat] = [:]
     /// The diff in the text pane (nil while it loads), tagged with its `textToken`, so a new text size can
     /// recolor it instead of running git again.
     private var shownDiff: (token: Int, text: String?)?
@@ -142,7 +146,6 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
         fileScroll.hasVerticalScroller = true
 
         picker.onSelect = { [weak self] index in self?.pickerChose(index) }
-        changesLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         changesLabel.textColor = .secondaryLabelColor
         changesLabel.lineBreakMode = .byTruncatingTail
         let filesPane = FilesPaneView()
@@ -150,12 +153,11 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
             v.translatesAutoresizingMaskIntoConstraints = false
             filesPane.addSubview(v)
         }
-        let trailingPicker = picker.trailingAnchor.constraint(lessThanOrEqualTo: filesPane.trailingAnchor, constant: -10)
-        trailingPicker.priority = .defaultHigh   // with many pull requests, the pane may be narrower than the picker
         NSLayoutConstraint.activate([
             picker.topAnchor.constraint(equalTo: filesPane.topAnchor, constant: 10),
             picker.leadingAnchor.constraint(equalTo: filesPane.leadingAnchor, constant: 10),
-            trailingPicker,
+            // With more pull requests than fit, their choices shrink (see DetailPicker) rather than overflow.
+            picker.trailingAnchor.constraint(lessThanOrEqualTo: filesPane.trailingAnchor, constant: -10),
             changesLabel.topAnchor.constraint(equalTo: picker.bottomAnchor, constant: 10),
             changesLabel.leadingAnchor.constraint(equalTo: filesPane.leadingAnchor, constant: 14),
             changesLabel.trailingAnchor.constraint(lessThanOrEqualTo: filesPane.trailingAnchor, constant: -14),
@@ -369,13 +371,14 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
 
     /// One choice per pull request, colored by its state and with a blue dot while unread, then the commit.
     private func updatePicker() {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        let font = NSFont.systemFont(ofSize: TextSize.pt(13), weight: .medium)
+        let dot = NSFont.systemFont(ofSize: TextSize.pt(8))
         var items = detailPRs.map { pr in
-            let title = NSMutableAttributedString(string: "● ", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: prColor(pr),
+            let title = NSMutableAttributedString(string: "● ", attributes: [.font: dot, .foregroundColor: prColor(pr),
                                                                              .baselineOffset: 1.5])
             title.append(NSAttributedString(string: String(localized: "PR #\(pr.number)"), attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
             if SeenActivity.isUnread(pr, viewer: viewer) {
-                title.append(NSAttributedString(string: " ●", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor.systemBlue,
+                title.append(NSAttributedString(string: " ●", attributes: [.font: dot, .foregroundColor: NSColor.systemBlue,
                                                                           .baselineOffset: 1.5]))
             }
             return DetailPicker.Item(title: title, toolTip: "\(prStateName(pr)): \(pr.title)")
@@ -397,7 +400,7 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
         let text = NSMutableAttributedString(string: count + "   ", attributes: [.foregroundColor: NSColor.secondaryLabelColor])
         text.append(NSAttributedString(string: "+\(added)", attributes: [.foregroundColor: NSColor.systemGreen]))
         text.append(NSAttributedString(string: " −\(deleted)", attributes: [.foregroundColor: NSColor.systemRed]))
-        text.addAttribute(.font, value: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium),
+        text.addAttribute(.font, value: NSFont.systemFont(ofSize: TextSize.pt(11), weight: .medium),
                           range: NSRange(location: 0, length: text.length))
         changesLabel.attributedStringValue = text
     }
@@ -545,6 +548,10 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
         if fileTable.numberOfRows > 0 {
             fileTable.reloadData(forRowIndexes: IndexSet(integersIn: 0..<fileTable.numberOfRows), columnIndexes: [0])
         }
+        if !commits.isEmpty {
+            updatePicker()
+            updateChangesLabel()
+        }
         if let diff = shownDiff, diff.token == textToken {
             // A loading diff will be drawn at the new size when it arrives.
             if let text = diff.text, let item = shownItem { setText(colorizeDiff(text), item: item) }
@@ -630,7 +637,7 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
             s.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: s.length))
             cell.textField?.attributedStringValue = s
             cell.toolTip = name
-            cell.setStats(summary?.files.first { $0.path == f.path })
+            cell.setStats(fileStats[f.path])
             return cell
         }
 

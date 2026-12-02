@@ -24,6 +24,8 @@ final class DetailPicker: NSView {
         stack.spacing = 2
         stack.edgeInsets = NSEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
         stack.translatesAutoresizingMaskIntoConstraints = false
+        // Below the buttons' compression resistance, so they keep their full width while it fits.
+        stack.setHuggingPriority(.init(100), for: .horizontal)
         glass.contentView = stack
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
@@ -52,6 +54,13 @@ final class DetailPicker: NSView {
             let button = PillButton(title: item.title, target: self, action: #selector(clicked(_:)))
             button.tag = index
             button.toolTip = item.toolTip
+            // When the choices don't fit, the earlier ones (pull requests) shrink and truncate first, so every
+            // choice stays on screen and clickable, the last (the commit) whole as long as possible.
+            let last = index == items.count - 1
+            button.setContentCompressionResistancePriority(last ? .init(600) : .init(500), for: .horizontal)
+            let minimum = button.widthAnchor.constraint(greaterThanOrEqualToConstant: 24)
+            minimum.priority = .init(700)
+            minimum.isActive = true
             stack.addArrangedSubview(button)
             return button
         }
@@ -82,7 +91,12 @@ private final class PillButton: NSButton {
         super.init(frame: .zero)
         isBordered = false
         setButtonType(.momentaryChange)
-        attributedTitle = title
+        let truncating = NSMutableAttributedString(attributedString: title)
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byTruncatingTail
+        para.alignment = .center
+        truncating.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: truncating.length))
+        attributedTitle = truncating
         self.target = target
         self.action = action
         setAccessibilityRole(.radioButton)
@@ -92,7 +106,7 @@ private final class PillButton: NSButton {
 
     override var intrinsicContentSize: NSSize {
         let size = attributedTitle.size()
-        return NSSize(width: ceil(size.width) + 20, height: max(ceil(size.height) + 6, 22))
+        return NSSize(width: ceil(size.width) + 20, height: ceil(size.height) + 6)
     }
 
     override func draw(_ dirtyRect: NSRect) {
