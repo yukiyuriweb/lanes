@@ -6,7 +6,7 @@ Every commit's message, refs, date, author and hash are shown in the list at all
 
 - Commit graph with colored lanes, merges and branch/tag labels
 - Click a commit to see its message, author, committer and parents, and the lines added and deleted in each changed file
-- Click a file to see its diff
+- Selecting a commit opens its pull request, or its message when it has none; switch between them in the capsule above the changed files, each listed with its lines added and deleted, and click a file to see its diff
 - GitHub pull requests on the graph: a `#N` badge on each PR's commit, colored by state, with approval, unresolved review threads and a blue dot for new reviews or comments you haven't opened; select it to read the reviews and comments, or to ask Codex for a review on an open PR (needs the [GitHub CLI](https://cli.github.com), signed in)
 - A daily GitHub activity timeline across repositories, with a fixed 24-hour scale, action counts, and links to GitHub
 - The open issues of every repository in the sidebar in one list, newest activity first, with a blue dot for new comments; select one to read it

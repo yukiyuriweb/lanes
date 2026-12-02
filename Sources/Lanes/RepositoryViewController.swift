@@ -14,6 +14,13 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
                                      NSTextViewDelegate, NSMenuItemValidation {
     private let commitTable = NSTableView()
     private let fileTable = NSTableView()
+    /// Above the files: the commit's pull requests and the commit itself, one of which the text pane shows
+    /// while no file is selected.
+    private let picker = DetailPicker()
+    /// How many files changed and lines were added and deleted, above the files.
+    private let changesLabel = NSTextField(labelWithString: "")
+    /// Set while the detail selection changes from code, so the table's notification doesn't act on it again.
+    private var choosingDetail = false
     private let textView: NSTextView
     private let textScroll: NSScrollView
     private let mainSplit = NSSplitView()
@@ -26,8 +33,7 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
     private var files: [ChangedFile] = []
     /// Pull requests by the commit they're shown on (see `PullRequest.commitHash`).
     private var pullRequests: [String: [PullRequest]] = [:]
-    /// The selected commit's pull requests, listed first in the detail list, above "Commit Details" and the files,
-    /// so that selecting a commit opens its pull request.
+    /// The selected commit's pull requests, offered first by the picker, so that selecting a commit opens its pull request.
     private var detailPRs: [PullRequest] = []
     /// What the detail list showed before a reload, so reloading the same commit returns to it.
     private enum DetailItem { case pullRequest(url: String), summary, file(path: String) }
@@ -35,8 +41,8 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
     /// Whether the text pane shows wrapping prose (a commit's summary or a PR) rather than a diff.
     private var wrapsText = false
     private let proseWidth: CGFloat = 760
-    /// Set when the user selects something in the detail list while it loads, so a restore doesn't override it.
-    /// Once loaded, it tells whether the selection was picked or restored rather than the default first row.
+    /// Set when the user picks something in the detail pane while it loads, so a restore doesn't override it.
+    /// Once loaded, it tells whether the selection was picked or restored rather than the default.
     private var detailTouched = false
     private var summary: CommitSummary?
     /// The diff in the text pane (nil while it loads), tagged with its `textToken`, so a new text size can
@@ -135,6 +141,30 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
         fileScroll.documentView = fileTable
         fileScroll.hasVerticalScroller = true
 
+        picker.onSelect = { [weak self] index in self?.pickerChose(index) }
+        changesLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        changesLabel.textColor = .secondaryLabelColor
+        changesLabel.lineBreakMode = .byTruncatingTail
+        let filesPane = FilesPaneView()
+        for v in [picker, changesLabel, fileScroll] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            filesPane.addSubview(v)
+        }
+        let trailingPicker = picker.trailingAnchor.constraint(lessThanOrEqualTo: filesPane.trailingAnchor, constant: -10)
+        trailingPicker.priority = .defaultHigh   // with many pull requests, the pane may be narrower than the picker
+        NSLayoutConstraint.activate([
+            picker.topAnchor.constraint(equalTo: filesPane.topAnchor, constant: 10),
+            picker.leadingAnchor.constraint(equalTo: filesPane.leadingAnchor, constant: 10),
+            trailingPicker,
+            changesLabel.topAnchor.constraint(equalTo: picker.bottomAnchor, constant: 10),
+            changesLabel.leadingAnchor.constraint(equalTo: filesPane.leadingAnchor, constant: 14),
+            changesLabel.trailingAnchor.constraint(lessThanOrEqualTo: filesPane.trailingAnchor, constant: -14),
+            fileScroll.topAnchor.constraint(equalTo: changesLabel.bottomAnchor, constant: 4),
+            fileScroll.leadingAnchor.constraint(equalTo: filesPane.leadingAnchor),
+            fileScroll.trailingAnchor.constraint(equalTo: filesPane.trailingAnchor),
+            fileScroll.bottomAnchor.constraint(equalTo: filesPane.bottomAnchor),
+        ])
+
         textView.isEditable = false
         textView.delegate = self
         // Links bring their own colors (`linkStyle`), so the Codex pill can look like a button.
@@ -151,7 +181,7 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
 
         detailSplit.isVertical = true
         detailSplit.dividerStyle = .thin
-        detailSplit.addArrangedSubview(fileScroll)
+        detailSplit.addArrangedSubview(filesPane)
         detailSplit.addArrangedSubview(textScroll)
         detailSplit.autosaveName = "DetailSplit"
 
@@ -253,19 +283,23 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
         let col = commitTable.column(withIdentifier: .description)
         if col >= 0 { commitTable.reloadData(forRowIndexes: IndexSet(integersIn: 0..<commits.count), columnIndexes: [col]) }
 
-        // Refresh the selected commit's PR rows, keeping the same file or PR selected.
+        // Refresh the selected commit's pull requests, keeping the same file or PR shown.
         guard commitTable.selectedRow >= 0 else { return }
-        let old = detailPRs
+        let current = selectedDetailItem()
         detailPRs = pullRequests[commits[commitTable.selectedRow].hash] ?? []
-        let selected = fileTable.selectedRow
-        fileTable.reloadData()
-        guard selected >= 0 else { return }   // details still loading; they select a row when done
-        let row = selected > old.count ? selected - old.count + detailPRs.count   // a file
-            : selected == old.count ? (old.isEmpty && !detailTouched ? 0 : detailPRs.count)   // Commit Details, unless by default and a PR just appeared
-            : selected < detailPRs.count ? selected : 0                                         // a PR, or the first row if it's gone
-        fileTable.selectRowIndexes([row], byExtendingSelection: false)
-        // Selecting the same row again doesn't notify, so redraw an open PR with its new data here.
-        if row == selected && row < detailPRs.count { showPullRequest(detailPRs[row]) }
+        updatePicker()
+        switch current {
+        case nil:
+            break   // details still loading; they pick what to show when done
+        case .pullRequest(let url)?:
+            // The same PR with its new data, or the default if it's gone.
+            showDetail(detailPRs.contains { $0.url == url } ? current! : defaultDetailItem)
+        case .summary?:
+            // A PR that just appeared replaces the summary shown by default.
+            showDetail(detailTouched ? .summary : defaultDetailItem)
+        case .file?:
+            break
+        }
     }
 
     private func apply(commits: [Commit], layout: (rows: [GraphRow], width: Int)) {
@@ -297,10 +331,75 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
 
     private func selectedDetailItem() -> DetailItem? {
         let row = fileTable.selectedRow
-        if row >= 0 && row < detailPRs.count { return .pullRequest(url: detailPRs[row].url) }
-        if row == detailPRs.count { return .summary }
-        if row > detailPRs.count && row - 1 - detailPRs.count < files.count { return .file(path: files[row - 1 - detailPRs.count].path) }
-        return nil
+        if row >= 0 && row < files.count { return .file(path: files[row].path) }
+        guard let index = picker.selectedIndex else { return nil }
+        return index < detailPRs.count ? .pullRequest(url: detailPRs[index].url) : .summary
+    }
+
+    /// What a commit opens to: its first pull request, or else the commit itself.
+    private var defaultDetailItem: DetailItem { detailPRs.first.map { .pullRequest(url: $0.url) } ?? .summary }
+
+    /// Shows `item` in the text pane and marks it in the picker or the file list, whichever holds it.
+    private func showDetail(_ item: DetailItem) {
+        choosingDetail = true
+        defer { choosingDetail = false }
+        switch item {
+        case .pullRequest(let url):
+            guard let index = detailPRs.firstIndex(where: { $0.url == url }) else { return showDetail(.summary) }
+            fileTable.deselectAll(nil)
+            picker.selectedIndex = index
+            showPullRequest(detailPRs[index])
+        case .summary:
+            fileTable.deselectAll(nil)
+            picker.selectedIndex = detailPRs.count
+            showSummary()
+        case .file(let path):
+            guard let row = files.firstIndex(where: { $0.path == path }) else { return showDetail(defaultDetailItem) }
+            picker.selectedIndex = nil
+            fileTable.selectRowIndexes([row], byExtendingSelection: false)
+            fileTable.scrollRowToVisible(row)
+            showFileDiff(files[row])
+        }
+    }
+
+    private func pickerChose(_ index: Int) {
+        detailTouched = true
+        showDetail(index < detailPRs.count ? .pullRequest(url: detailPRs[index].url) : .summary)
+    }
+
+    /// One choice per pull request, colored by its state and with a blue dot while unread, then the commit.
+    private func updatePicker() {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        var items = detailPRs.map { pr in
+            let title = NSMutableAttributedString(string: "● ", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: prColor(pr),
+                                                                             .baselineOffset: 1.5])
+            title.append(NSAttributedString(string: String(localized: "PR #\(pr.number)"), attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+            if SeenActivity.isUnread(pr, viewer: viewer) {
+                title.append(NSAttributedString(string: " ●", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor.systemBlue,
+                                                                          .baselineOffset: 1.5]))
+            }
+            return DetailPicker.Item(title: title, toolTip: "\(prStateName(pr)): \(pr.title)")
+        }
+        items.append(DetailPicker.Item(title: NSAttributedString(string: String(localized: "Commit"),
+                                                                 attributes: [.font: font, .foregroundColor: NSColor.labelColor]),
+                                       toolTip: String(localized: "The commit’s message, author and parents")))
+        let selected = picker.selectedIndex
+        picker.items = items
+        picker.selectedIndex = selected.map { min($0, items.count - 1) }
+    }
+
+    /// "3 files changed  +10 −2" for the files below it.
+    private func updateChangesLabel() {
+        guard summary != nil || !files.isEmpty else { return changesLabel.stringValue = "" }
+        let count = files.count == 1 ? String(localized: "1 file changed") : String(localized: "\(files.count) files changed")
+        let stats = summary?.files ?? []
+        let added = stats.compactMap(\.added).reduce(0, +), deleted = stats.compactMap(\.deleted).reduce(0, +)
+        let text = NSMutableAttributedString(string: count + "   ", attributes: [.foregroundColor: NSColor.secondaryLabelColor])
+        text.append(NSAttributedString(string: "+\(added)", attributes: [.foregroundColor: NSColor.systemGreen]))
+        text.append(NSAttributedString(string: " −\(deleted)", attributes: [.foregroundColor: NSColor.systemRed]))
+        text.addAttribute(.font, value: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium),
+                          range: NSRange(location: 0, length: text.length))
+        changesLabel.attributedStringValue = text
     }
 
     private func showDetails(_ commit: Commit?) {
@@ -308,39 +407,39 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
         textToken += 1
         let token = detailToken
         files = []
-        // Known now, so the PR rows keep their places while the rest loads.
+        // Known now, so a pull request can show while the rest loads.
         detailPRs = commit.flatMap { pullRequests[$0.hash] } ?? []
         summary = nil
+        choosingDetail = true
         fileTable.reloadData()
         fileTable.deselectAll(nil)
+        choosingDetail = false
+        picker.selectedIndex = nil
+        updatePicker()
+        updateChangesLabel()
+        picker.isHidden = commit == nil
         detailTouched = false
         clearText()
         guard let commit, let repo else { return }
         let restore = restoreDetail?.hash == commit.hash ? restoreDetail?.item : nil
+        if case .file? = restore {} else if !detailPRs.isEmpty { showDetail(restore ?? defaultDetailItem) }
         Task.detached {
             let files = Git.changedFiles(of: commit, in: repo)
             let summary = Git.summary(of: commit, in: repo)
             await MainActor.run {
                 guard token == self.detailToken else { return }
+                // What the user picked while loading (a PR, or the commit) stays; else what was restored, or the default.
+                let picked = self.detailTouched ? self.selectedDetailItem() : nil
                 self.files = files
                 self.detailPRs = self.pullRequests[commit.hash] ?? []
                 self.summary = summary
-                // A row the user picked while loading (Commit Details, or a PR row that arrived first) stays selected.
-                // Read it before reloading, which clears the selection.
-                let picked = self.detailTouched ? max(self.fileTable.selectedRow, 0) : nil
+                self.choosingDetail = true
                 self.fileTable.reloadData()
-                var row = picked ?? 0
-                switch self.detailTouched ? nil : restore {
-                case .pullRequest(let url)?: row = self.detailPRs.firstIndex { $0.url == url } ?? 0
-                case .summary?: row = self.detailPRs.count
-                case .file(let path)?: row = self.files.firstIndex { $0.path == path }.map { $0 + 1 + self.detailPRs.count } ?? 0
-                case nil: break
-                }
-                // The row may already be selected (clicked while loading), in which case no selection change fires.
-                let changes = self.fileTable.selectedRow != row
-                self.fileTable.selectRowIndexes([row], byExtendingSelection: false)
-                if !changes { self.showDetailRow(row) }
-                // Selecting set it; keep it only if the row wasn't the default, so PRs arriving later can replace a default summary.
+                self.choosingDetail = false
+                self.updatePicker()
+                self.updateChangesLabel()
+                self.showDetail(picked ?? restore ?? self.defaultDetailItem)
+                // Kept only if it wasn't the default, so PRs arriving later can replace a default summary.
                 self.detailTouched = picked != nil || restore != nil
             }
         }
@@ -371,9 +470,7 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
             if commitTable.selectedRow >= 0 && col >= 0 {
                 commitTable.reloadData(forRowIndexes: [commitTable.selectedRow], columnIndexes: [col])
             }
-            if let row = detailPRs.firstIndex(where: { $0.url == pr.url }) {
-                fileTable.reloadData(forRowIndexes: [row], columnIndexes: [0])
-            }
+            updatePicker()
         }
         textToken += 1
         setText(renderPullRequest(pr, dateFormatter: dateFormatter), item: "pr \(pr.url)", wraps: true)
@@ -387,8 +484,8 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
 
     /// The open pull request the text pane shows, if any.
     private var shownOpenPR: PullRequest? {
-        let row = fileTable.selectedRow
-        return row >= 0 && row < detailPRs.count && detailPRs[row].state == "OPEN" ? detailPRs[row] : nil
+        guard case .pullRequest(let url)? = selectedDetailItem() else { return nil }
+        return detailPRs.first { $0.url == url && $0.state == "OPEN" }
     }
 
     /// The menu command, so the request can be made from the keyboard too.
@@ -451,8 +548,8 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
         if let diff = shownDiff, diff.token == textToken {
             // A loading diff will be drawn at the new size when it arrives.
             if let text = diff.text, let item = shownItem { setText(colorizeDiff(text), item: item) }
-        } else if fileTable.selectedRow >= 0 {
-            showDetailRow(fileTable.selectedRow)
+        } else if let item = selectedDetailItem() {
+            showDetail(item)
         }
     }
 
@@ -506,46 +603,34 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
     // MARK: - Table data source / delegate
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        tableView === commitTable ? commits.count : (commits.isEmpty ? 0 : 1 + detailPRs.count + files.count)
+        tableView === commitTable ? commits.count : files.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let id = tableColumn?.identifier else { return nil }
 
         if tableView === fileTable {
-            let cell = tableView.makeView(withIdentifier: .file, owner: nil) as? NSTableCellView
-                ?? makeTextCell(.file, font: .systemFont(ofSize: TextSize.pt(12)))
-            if row < detailPRs.count {
-                let pr = detailPRs[row]
-                let label = NSMutableAttributedString(
-                    string: String(localized: "Pull Request #\(pr.number)"),
-                    attributes: [.font: NSFont.boldSystemFont(ofSize: TextSize.pt(12)), .foregroundColor: prColor(pr)])
-                if SeenActivity.isUnread(pr, viewer: viewer) {
-                    label.append(NSAttributedString(string: "  ●", attributes: [.font: NSFont.systemFont(ofSize: TextSize.pt(10)), .foregroundColor: NSColor.systemBlue]))
-                }
-                cell.textField?.attributedStringValue = label
-                cell.toolTip = pr.title
-            } else if row == detailPRs.count {
-                cell.textField?.attributedStringValue = NSAttributedString(
-                    string: String(localized: "Commit Details"), attributes: [.font: NSFont.boldSystemFont(ofSize: TextSize.pt(12))])
-                cell.toolTip = nil
-            } else {
-                let f = files[row - 1 - detailPRs.count]
-                let s = NSMutableAttributedString(string: f.status + "  ", attributes: [
-                    .font: NSFont.monospacedSystemFont(ofSize: TextSize.pt(12), weight: .bold),
-                    .foregroundColor: statusColor(f.status),
-                ])
-                let name = f.oldPath.map { "\($0) → \(f.path)" } ?? f.path
-                s.append(NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: TextSize.pt(12))]))
-                // An attributed string without a paragraph style wraps, and the row height is fixed,
-                // so long paths would spill over neighboring rows. Keep one line and elide the middle
-                // of the path, so both its top directory and the file name stay visible.
-                let para = NSMutableParagraphStyle()
-                para.lineBreakMode = .byTruncatingMiddle
-                s.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: s.length))
-                cell.textField?.attributedStringValue = s
-                cell.toolTip = name
-            }
+            let cell = tableView.makeView(withIdentifier: .file, owner: nil) as? FileCellView ?? {
+                let c = FileCellView()
+                c.identifier = .file
+                return c
+            }()
+            let f = files[row]
+            let s = NSMutableAttributedString(string: f.status + "  ", attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: TextSize.pt(12), weight: .bold),
+                .foregroundColor: statusColor(f.status),
+            ])
+            let name = f.oldPath.map { "\($0) → \(f.path)" } ?? f.path
+            s.append(NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: TextSize.pt(12))]))
+            // An attributed string without a paragraph style wraps, and the row height is fixed,
+            // so long paths would spill over neighboring rows. Keep one line and elide the middle
+            // of the path, so both its top directory and the file name stay visible.
+            let para = NSMutableParagraphStyle()
+            para.lineBreakMode = .byTruncatingMiddle
+            s.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: s.length))
+            cell.textField?.attributedStringValue = s
+            cell.toolTip = name
+            cell.setStats(summary?.files.first { $0.path == f.path })
             return cell
         }
 
@@ -592,20 +677,10 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
         guard let table = notification.object as? NSTableView else { return }
         if table === commitTable {
             showDetails(table.selectedRow >= 0 ? commits[table.selectedRow] : nil)
-        } else {
+        } else if !choosingDetail {
+            // Clicking below the files leaves none selected; show what the commit opens to instead.
             if table.selectedRow >= 0 { detailTouched = true }
-            showDetailRow(table.selectedRow)
-        }
-    }
-
-    /// Shows a row of the detail list: a pull request, the commit summary, or a file's diff.
-    private func showDetailRow(_ row: Int) {
-        if row >= 0 && row < detailPRs.count {
-            showPullRequest(detailPRs[row])
-        } else if row == detailPRs.count {
-            showSummary()
-        } else if row > detailPRs.count {
-            showFileDiff(files[row - 1 - detailPRs.count])
+            showDetail(table.selectedRow >= 0 ? .file(path: files[table.selectedRow].path) : defaultDetailItem)
         }
     }
 
@@ -616,5 +691,56 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
         case "R", "C": return .systemBlue
         default: return .systemOrange
         }
+    }
+}
+
+/// The column of the picker and the files, on the background the file list had on its own.
+private final class FilesPaneView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlBackgroundColor.setFill()
+        dirtyRect.fill()
+    }
+}
+
+/// A changed file: its status and path, with the lines added and deleted at the right.
+@MainActor
+private final class FileCellView: NSTableCellView {
+    private let stats = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        let name = NSTextField(labelWithString: "")
+        name.lineBreakMode = .byTruncatingMiddle
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        stats.setContentCompressionResistancePriority(.required, for: .horizontal)
+        stats.setContentHuggingPriority(.required, for: .horizontal)
+        for v in [name, stats] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        textField = name
+        NSLayoutConstraint.activate([
+            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            name.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stats.leadingAnchor.constraint(greaterThanOrEqualTo: name.trailingAnchor, constant: 8),
+            stats.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            stats.firstBaselineAnchor.constraint(equalTo: name.firstBaselineAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// `+added −deleted`, leaving out a zero; nothing for a binary file or while the counts load.
+    func setStats(_ stat: CommitSummary.FileStat?) {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: TextSize.pt(11), weight: .regular)
+        let text = NSMutableAttributedString()
+        if let added = stat?.added, added > 0 {
+            text.append(NSAttributedString(string: "+\(added)", attributes: [.font: font, .foregroundColor: NSColor.systemGreen]))
+        }
+        if let deleted = stat?.deleted, deleted > 0 {
+            if text.length > 0 { text.append(NSAttributedString(string: " ", attributes: [.font: font])) }
+            text.append(NSAttributedString(string: "−\(deleted)", attributes: [.font: font, .foregroundColor: NSColor.systemRed]))
+        }
+        stats.attributedStringValue = text
     }
 }
