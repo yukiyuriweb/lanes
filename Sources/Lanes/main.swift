@@ -249,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// View → GitHub Activity: shows it in the front window.
     @objc func showGitHubActivity(_ sender: Any?) {
-        let controller = controllers.first { $0.selection == .activity } ?? frontController() ?? newController()
+        let controller = frontController() ?? newController()
         if controller.selection != .activity { controller.select(.activity) }
         controller.showWindow(sender)
         saveWindows()
