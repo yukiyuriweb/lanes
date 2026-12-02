@@ -9,7 +9,8 @@ Every commit's message, refs, date, author and hash are shown in the list at all
 - Click a file to see its diff
 - GitHub pull requests on the graph: a `#N` badge on each PR's commit, colored by state, with approval, unresolved review threads and a blue dot for new reviews or comments you haven't opened; select it to read the reviews and comments, or to ask Codex for a review on an open PR (needs the [GitHub CLI](https://cli.github.com), signed in)
 - A daily GitHub activity timeline across repositories, with a fixed 24-hour scale, action counts, and links to GitHub
-- One window with a sidebar that lists GitHub Activity and your repositories; hide it to give the graph the whole window
+- The open issues of every repository in the sidebar in one list, newest activity first, with a blue dot for new comments; select one to read it
+- One window with a sidebar that lists GitHub Activity, Issues and your repositories; hide it to give the graph the whole window
 - Tabs, each showing its own sidebar item (⌘T, ⌘1–⌘9 switch tabs); tabs can be moved into separate windows
 - Written in Swift with AppKit only — no Electron, no dependencies
 
@@ -39,6 +40,12 @@ This produces `build/Lanes.app`. `./build.sh --install` also copies it to `~/App
 - ⌘+ / ⌘− / ⌘0 make the text bigger, smaller or back to the default size, in every window.
 
 The most recent 20,000 commits across all local branches, remote branches and tags are shown.
+
+## Issues
+
+Select **Issues** in the sidebar to see the open issues of every repository in the sidebar, most recently updated first. Use the filter button in the toolbar to show one repository's issues, and ⌘R to refresh. Select an issue to read its description and comments; double-click it to open it on GitHub, or right-click to copy its link. A blue dot marks issues with a comment (or opened by someone else) you haven't read yet.
+
+Issues come from GitHub through the [GitHub CLI](https://cli.github.com), up to the 100 most recently updated per repository. Repositories that aren't on GitHub, or that `gh` can't read, are listed below the issues.
 
 ## GitHub activity
 

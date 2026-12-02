@@ -727,6 +727,55 @@ func renderPullRequest(_ pr: PullRequest, dateFormatter: DateFormatter) -> NSAtt
     return doc.result
 }
 
+/// An issue as text, like GitHub's issue page: the title, an Open pill with who, where and when, then the
+/// description and comments on a timeline.
+func renderIssue(_ issue: Issue, dateFormatter: DateFormatter) -> NSAttributedString {
+    let doc = RichText()
+    let body = doc.body, bold = doc.bold
+    let iconSize = TextSize.pane(26)
+    let inset = iconSize + TextSize.pane(12)
+    // Relative links in issues point into the default branch.
+    let linkBase = URL(string: "https://github.com/\(issue.repository)/blob/HEAD/")
+
+    func post(_ who: PullRequest.Author?, _ date: Date, _ text: String) {
+        let cleaned = plainText(text)
+        let c = doc.card(rows: cleaned.isEmpty ? 1 : 2, indent: inset)
+        let icon = TimelineIcon(symbol: "bubble.left", tint: .secondaryLabelColor, fill: .labelColor.withAlphaComponent(0.08),
+                                x: iconSize / 2, size: iconSize)
+        doc.line([(who?.login ?? "ghost", bold, .labelColor, nil), ("  " + dateFormatter.string(from: date), body, .secondaryLabelColor, nil)],
+                 in: [doc.row(c, 0, header: true)], icon: icon)
+        if !cleaned.isEmpty {
+            let boxes = [doc.row(c, 1)]
+            if let formatted = renderMarkdown(cleaned, font: body, container: boxes, linkBase: linkBase) {
+                doc.result.append(formatted)
+            } else {
+                doc.line([(cleaned, body, .labelColor, nil)], in: boxes)
+            }
+        }
+        doc.gap()
+    }
+
+    let meta = NSMutableAttributedString(attributedString: pill(String(localized: "Open"), color: .systemGreen, font: bold))
+    var details = "  \(issue.author?.login ?? "ghost") · \(issue.repository) · \(dateFormatter.string(from: issue.createdAt))"
+    if !issue.labels.nodes.isEmpty { details += " · " + issue.labels.nodes.map(\.name).joined(separator: ", ") }
+    meta.append(NSAttributedString(string: details + "   ", attributes: [.font: body, .foregroundColor: NSColor.secondaryLabelColor]))
+    let open = String(localized: "Open on GitHub").replacingOccurrences(of: " ", with: "\u{00A0}")   // one line
+    meta.append(NSAttributedString(string: open,
+                                   attributes: [.font: body, .link: URL(string: issue.url) as Any].merging(linkStyle) { $1 }))
+    doc.header([(issue.title + " ", .labelColor), ("#\(issue.number)", .secondaryLabelColor)], meta: meta) { style in
+        style.firstLineHeadIndent = pillPadding(bold).x
+        style.minimumLineHeight = bold.ascender - bold.descender + pillPadding(bold).y * 2
+        style.lineSpacing = pillPadding(bold).y * 2
+    }
+    post(issue.author, issue.createdAt, issue.body)
+    if issue.comments.hidden > 0 {
+        doc.line([(String(localized: "\(issue.comments.hidden) more on GitHub"), body, .secondaryLabelColor, nil)],
+                 in: [doc.indent(inset)], spacing: 12)
+    }
+    for comment in issue.comments.nodes { post(comment.author, comment.createdAt, comment.body) }
+    return doc.result
+}
+
 /// A review's verdict for its card header, colored like GitHub's.
 private func reviewState(_ state: String) -> (String, NSColor) {
     switch state {
