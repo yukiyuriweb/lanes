@@ -9,7 +9,8 @@ Every commit's message, refs, date, author and hash are shown in the list at all
 - Click a file to see its diff
 - GitHub pull requests on the graph: a `#N` badge on each PR's commit, colored by state, with approval, unresolved review threads and a blue dot for new reviews or comments you haven't opened; select it to read the reviews and comments, or to ask Codex for a review on an open PR (needs the [GitHub CLI](https://cli.github.com), signed in)
 - A daily GitHub activity timeline across repositories, with a fixed 24-hour scale, action counts, and links to GitHub
-- Each repository in its own tab (⌘1–⌘9 switch tabs); tabs can be moved into separate windows
+- One window with a sidebar that lists GitHub Activity and your repositories; hide it to give the graph the whole window
+- Tabs, each showing its own sidebar item (⌘T, ⌘1–⌘9 switch tabs); tabs can be moved into separate windows
 - Written in Swift with AppKit only — no Electron, no dependencies
 
 Lanes leaves your Git repositories untouched. On GitHub, Lanes can post an “@codex review” comment after you confirm.
@@ -29,9 +30,11 @@ This produces `build/Lanes.app`. `./build.sh --install` also copies it to `~/App
 
 ## Usage
 
-- Launch the app and choose a repository folder (⌘O). Each repository opens in a new tab, and the windows and tabs that were open, with their positions and sizes, come back on the next launch.
+- Launch the app and choose a repository folder (⌘O). It's added to the sidebar's Repositories and shown in the front window. Right-click a repository to open it in a new tab, show it in Finder or remove it from the sidebar.
+- Hide or show the sidebar with the toolbar button or View → Hide Sidebar (⌃⌘S).
+- The repositories in the sidebar, and the windows and tabs that were open with what each showed, their positions and sizes, come back on the next launch.
 - From a terminal: `open -a Lanes .`
-- `open "lanes://open?repo=/path/to/repo&pr=12"` opens the repository and selects pull request #12 (reloading first if the repository is already open), e.g. right after creating the PR from a script or a coding agent. Without `pr`, it just opens the repository. The PR has to be one Lanes shows on the graph, that is, among the 50 most recently updated.
+- `open "lanes://open?repo=/path/to/repo&pr=12"` shows the repository and selects pull request #12 (reloading first if the repository is already open), e.g. right after creating the PR from a script or a coding agent. Without `pr`, it just opens the repository. The PR has to be one Lanes shows on the graph, that is, among the 50 most recently updated.
 - ⌘R reloads the history and pull requests (e.g. after committing from the terminal, or to check for new reviews).
 - ⌘+ / ⌘− / ⌘0 make the text bigger, smaller or back to the default size, in every window.
 
@@ -39,9 +42,9 @@ The most recent 20,000 commits across all local branches, remote branches and ta
 
 ## GitHub activity
 
-Open **View → GitHub Activity** (⇧⌘A). The timeline starts with today and uses your Mac’s time zone. Use the arrow buttons or the ← and → keys to browse days, and ⌘R to refresh. The timeline on the left uses a fixed 00:00–24:00 scale. Each dot marks an event at its local time. The event stream on the right scrolls independently and links to GitHub. Select an hour in the chart to jump to the corresponding events. The summary counts issues, pull requests, reviews, comments, and pushes. Each push counts as one event.
+Select **Activity** in the sidebar, or choose **View → GitHub Activity** (⇧⌘A). The timeline starts with today and uses your Mac’s time zone. Use the arrow buttons in the toolbar or the ← and → keys to browse days, and ⌘R to refresh. The timeline on the left uses a fixed 00:00–24:00 scale. Each dot marks an event at its local time. The event stream on the right scrolls independently and links to GitHub. Select an hour in the chart to jump to the corresponding events. The summary counts issues, pull requests, reviews, comments, and pushes. Each push counts as one event.
 
-The activity window uses the active GitHub.com account in the [GitHub CLI](https://cli.github.com). To connect an account, run `gh auth login --hostname github.com` in Terminal, then reload the window. Private activity depends on the CLI credentials’ access. GitHub’s [Events API](https://docs.github.com/en/rest/activity/events) returns up to 300 events from the past 30 days, with a delay of up to six hours.
+GitHub Activity uses the active GitHub.com account in the [GitHub CLI](https://cli.github.com). To connect an account, run `gh auth login --hostname github.com` in Terminal, then reload. Private activity depends on the CLI credentials’ access. GitHub’s [Events API](https://docs.github.com/en/rest/activity/events) returns up to 300 events from the past 30 days, with a delay of up to six hours.
 
 Activity is saved per GitHub account in `~/Library/Application Support/Lanes/GitHub Activity` whenever the feed is loaded. The archive includes the event metadata displayed in the app, including accessible private activity. Earlier saved days remain available after they leave GitHub's feed.
 

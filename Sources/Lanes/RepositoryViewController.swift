@@ -10,19 +10,17 @@ private extension NSUserInterfaceItemIdentifier {
 }
 
 @MainActor
-final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate,
-                                  NSTextViewDelegate, NSMenuItemValidation {
+final class RepositoryViewController: NSViewController, ContentController, NSTableViewDataSource, NSTableViewDelegate,
+                                     NSTextViewDelegate, NSMenuItemValidation {
     private let commitTable = NSTableView()
     private let fileTable = NSTableView()
     private let textView: NSTextView
     private let textScroll: NSScrollView
     private let mainSplit = NSSplitView()
     private let detailSplit = NSSplitView()
-    /// Spins in the title bar while the history or the pull requests load.
-    private let spinner = NSProgressIndicator()
 
     private(set) var repo: URL?
-    var onClose: (() -> Void)?
+    var loadingDidChange: (() -> Void)?
     private var commits: [Commit] = []
     private var rows: [GraphRow] = []
     private var files: [ChangedFile] = []
@@ -72,7 +70,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         return f
     }()
 
-    init() {
+    init(repository top: URL) {
         // TextKit 1: PR text uses text tables and blocks, which TextKit 2 can't lay out.
         textView = NSTextView(usingTextLayoutManager: false)
         textView.textContainer?.replaceLayoutManager(PillLayoutManager())
@@ -82,14 +80,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         textScroll = NSScrollView()
         textScroll.hasVerticalScroller = true
         textScroll.documentView = textView
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = "Lanes"
-        // The controller owns the window; AppKit releasing it on close as well would over-release it.
-        window.isReleasedWhenClosed = false
-        super.init(window: window)
-        setUpViews()
+        super.init(nibName: nil, bundle: nil)
         NotificationCenter.default.addObserver(forName: TextSize.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyTextSize() }
         }
@@ -98,16 +89,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.fitProseWidth() }
         }
-        window.center()
-        // Only one window can own the autosave name; later ones are placed by the app delegate.
-        window.setFrameAutosaveName("MainWindow")
-        window.tabbingIdentifier = "Lanes"
-        window.delegate = self
+        show(top)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func setUpViews() {
+    override func loadView() {
         func addColumn(_ id: NSUserInterfaceItemIdentifier, _ title: String, width: CGFloat, flexible: Bool = false) {
             let col = NSTableColumn(identifier: id)
             col.title = title
@@ -174,38 +161,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         mainSplit.addArrangedSubview(detailSplit)
         mainSplit.autosaveName = "MainSplit"
 
-        window?.contentView = mainSplit
-
-        spinner.style = .spinning
-        spinner.controlSize = .small
-        spinner.isDisplayedWhenStopped = false
-        spinner.toolTip = String(localized: "Loading…")
-        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 32, height: 28))
-        spinner.frame = NSRect(x: 8, y: 6, width: 16, height: 16)
-        spinner.autoresizingMask = [.minYMargin, .maxYMargin]
-        holder.addSubview(spinner)
-        let accessory = NSTitlebarAccessoryViewController()
-        accessory.view = holder
-        accessory.layoutAttribute = .trailing
-        window?.addTitlebarAccessoryViewController(accessory)
-        window?.layoutIfNeeded()
-        if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames MainSplit") == nil {
-            mainSplit.setPosition(480, ofDividerAt: 0)
-            detailSplit.setPosition(320, ofDividerAt: 0)
-        }
+        mainSplit.frame = NSRect(x: 0, y: 0, width: 1000, height: 760)
+        view = mainSplit
     }
 
-    func windowWillClose(_ notification: Notification) { onClose?() }
+    /// Without saved divider positions, the panes start out at sizes that suit a new window.
+    private var placedDividers = UserDefaults.standard.object(forKey: "NSSplitView Subview Frames MainSplit") != nil
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard !placedDividers, mainSplit.bounds.height > 0 else { return }
+        placedDividers = true
+        mainSplit.setPosition(480, ofDividerAt: 0)
+        detailSplit.setPosition(320, ofDividerAt: 0)
+    }
 
     // MARK: - Loading
 
     /// Shows the repository whose top-level directory is `top`.
-    func show(_ top: URL) {
+    private func show(_ top: URL) {
         repo = top
-        window?.title = top.lastPathComponent
-        window?.subtitle = top.path
-        // Lets other apps (such as time trackers) read the repository through the Accessibility API.
-        window?.representedURL = top
         commits = []
         rows = []
         pullRequests = [:]
@@ -213,7 +188,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         reload()
     }
 
-    @objc func reload(_ sender: Any? = nil) {
+    func reload() {
         guard let repo else { return }
         loadToken += 1
         let token = loadToken
@@ -265,12 +240,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         // Selecting (synchronously) started loading the commit's details with the PR to select; don't apply it later.
         restoreDetail = nil
         commitTable.scrollRowToVisible(index)
-        window?.makeFirstResponder(commitTable)
+        view.window?.makeFirstResponder(commitTable)
     }
 
-    private func updateSpinner() {
-        if loadingHistory || loadingPRs || !postingReviews.isEmpty { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
-    }
+    var isLoading: Bool { loadingHistory || loadingPRs || !postingReviews.isEmpty }
+
+    private func updateSpinner() { loadingDidChange?() }
 
     private func apply(pullRequests prs: [PullRequest]) {
         pullRequests = Dictionary(grouping: prs, by: \.commitHash)
@@ -314,7 +289,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         }
         // Reselecting the commit (synchronously) started reloading its details if needed; don't apply it later.
         restoreDetail = nil
-        window?.makeFirstResponder(commitTable)
+        // Unless the focus is elsewhere, such as in the sidebar, where moving it would stop arrow keys from stepping through it.
+        if let window = view.window, !((window.firstResponder as? NSView).map { !$0.isDescendant(of: view) } ?? false) {
+            window.makeFirstResponder(commitTable)
+        }
     }
 
     private func selectedDetailItem() -> DetailItem? {
@@ -424,7 +402,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
 
     /// Comments "@codex review" on the pull request at `url`, after the user confirms, then reloads to show it.
     private func requestCodexReview(_ url: String) {
-        guard let repo, let window, !postingReviews.contains(url),
+        guard let repo, let window = view.window, !postingReviews.contains(url),
               let pr = pullRequests.values.joined().first(where: { $0.url == url }) else { return }
         let alert = NSAlert()
         alert.messageText = String(localized: "Ask Codex to review pull request #\(pr.number)?")

@@ -75,31 +75,16 @@ private extension ActivityComparison.Period {
     var formattedAverage: String { average.formatted(.number.precision(.fractionLength(0...1))) }
 }
 
-@MainActor
-private final class ActivityWindow: NSWindow {
-    var moveDay: ((Int) -> Void)?
-
-    override func sendEvent(_ event: NSEvent) {
-        let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
-        if event.type == .keyDown, event.modifierFlags.intersection(modifiers).isEmpty, let moveDay {
-            switch event.keyCode {
-            case 123: moveDay(-1); return
-            case 124: moveDay(1); return
-            default: break
-            }
-        }
-        super.sendEvent(event)
-    }
+extension NSToolbarItem.Identifier {
+    static let activityDays = Self("activityDays")
 }
 
 @MainActor
-final class ActivityWindowController: NSWindowController {
+final class ActivityViewController: NSViewController, ContentController {
     private let account = NSTextField(labelWithString: "")
     private let dateLabel = NSTextField(labelWithString: "")
-    private let previous = NSButton()
-    private let next = NSButton()
-    private let today = NSButton()
-    private let refresh = NSButton()
+    /// Previous day, Today, next day; in the window's toolbar while the activity shows.
+    private let days = NSSegmentedControl()
     private let scroll = NSScrollView()
     private let content = NSStackView()
     private let notice = NSTextField(labelWithString: "")
@@ -108,38 +93,48 @@ final class ActivityWindowController: NSWindowController {
     private var feed: GitHubActivityFeed?
     private var error: GitHubActivityError?
     private var request = 0
-    private var loading = false
+    private var loading = false { didSet { loadingDidChange?() } }
+    private var loaded = false
+    private var keyMonitor: Any?
+    var loadingDidChange: (() -> Void)?
 
-    init() {
-        let window = ActivityWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 800),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = String(localized: "GitHub Activity")
-        window.tabbingMode = .disallowed
-        window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 610, height: 440)
-        super.init(window: window)
-        window.moveDay = { [weak self] offset in
-            guard let self, (offset < 0 ? self.previous.isEnabled : self.next.isEnabled) else { return }
-            self.stepDay(by: offset)
-        }
-        setUp(window)
-        window.center()
-        window.setFrameAutosaveName("GitHubActivityWindow")
+    var isLoading: Bool { loading }
+
+    override func loadView() {
+        let viewport = ActivityViewport(frame: NSRect(x: 0, y: 0, width: 760, height: 760))
+        view = viewport
+        setUp(viewport.content)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func showWindow(_ sender: Any?) {
-        let wasVisible = window?.isVisible == true
-        super.showWindow(sender)
-        if !wasVisible && !loading {
-            day = calendar.startOfDay(for: Date())
-            reload(nil)
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        if !loaded {
+            loaded = true
+            reload()
+        }
+        // ← and → browse days, even with the sidebar focused (where they do nothing), unless text has the focus.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
+            guard Thread.isMainThread, event.modifierFlags.intersection(modifiers).isEmpty,
+                  event.keyCode == 123 || event.keyCode == 124 else { return event }
+            let offset = event.keyCode == 123 ? -1 : 1, windowNumber = event.windowNumber
+            let handled = MainActor.assumeIsolated {
+                guard let self, let window = self.view.window, window.windowNumber == windowNumber,
+                      !(window.firstResponder is NSText) else { return false }
+                if self.days.isEnabled(forSegment: offset < 0 ? 0 : 2) { self.stepDay(by: offset) }
+                return true
+            }
+            return handled ? nil : event
         }
     }
 
-    @objc func reload(_ sender: Any?) {
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+    }
+
+    func reload() {
         guard !loading else { return }
         loading = true
         request += 1
@@ -162,29 +157,32 @@ final class ActivityWindowController: NSWindowController {
         }
     }
 
-    private func setUp(_ window: NSWindow) {
-        let viewport = ActivityViewport(frame: window.contentRect(forFrameRect: window.frame))
-        window.contentView = viewport
-        let root = viewport.content
+    let toolbarItemIdentifiers: [NSToolbarItem.Identifier] = [.activityDays]
 
+    func makeToolbarItem(_ identifier: NSToolbarItem.Identifier) -> NSToolbarItem? {
+        guard identifier == .activityDays else { return nil }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.view = days
+        item.label = String(localized: "Day")
+        return item
+    }
+
+    private func setUp(_ root: NSView) {
         account.font = .systemFont(ofSize: 12, weight: .medium)
         account.textColor = .secondaryLabelColor
         dateLabel.font = .systemFont(ofSize: 27, weight: .semibold)
-        let heading = stack(.vertical, spacing: 4, [account, dateLabel])
-        heading.alignment = .leading
+        let header = stack(.vertical, spacing: 4, [account, dateLabel])
+        header.alignment = .leading
 
-        configure(previous, symbol: "chevron.left", label: String(localized: "Previous day"), action: #selector(previousDay))
-        configure(next, symbol: "chevron.right", label: String(localized: "Next day"), action: #selector(nextDay))
-        previous.toolTip = "\(String(localized: "Previous day")) (←)"
-        next.toolTip = "\(String(localized: "Next day")) (→)"
-        configure(refresh, symbol: "arrow.clockwise", label: String(localized: "Reload"), action: #selector(reload(_:)))
-        today.title = String(localized: "Today")
-        today.bezelStyle = .rounded
-        today.target = self
-        today.action = #selector(goToToday)
-        let buttons = stack(.horizontal, spacing: 7, [previous, today, next, refresh])
-        let header = stack(.horizontal, spacing: 12, [heading, NSView(), buttons])
-        header.alignment = .centerY
+        days.segmentCount = 3
+        days.trackingMode = .momentary
+        days.setImage(NSImage(systemSymbolName: "chevron.left", accessibilityDescription: String(localized: "Previous day")), forSegment: 0)
+        days.setLabel(String(localized: "Today"), forSegment: 1)
+        days.setImage(NSImage(systemSymbolName: "chevron.right", accessibilityDescription: String(localized: "Next day")), forSegment: 2)
+        days.setToolTip("\(String(localized: "Previous day")) (←)", forSegment: 0)
+        days.setToolTip("\(String(localized: "Next day")) (→)", forSegment: 2)
+        days.target = self
+        days.action = #selector(dayClicked(_:))
 
         let separator = NSBox()
         separator.boxType = .separator
@@ -210,8 +208,9 @@ final class ActivityWindowController: NSWindowController {
         }
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: inset),
-            header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -inset),
-            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -inset),
+            // Below the toolbar, which the window's content extends under.
+            header.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 16),
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             separator.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 17),
@@ -219,8 +218,8 @@ final class ActivityWindowController: NSWindowController {
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: notice.topAnchor, constant: -7),
-            notice.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            notice.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            notice.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: inset),
+            notice.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -inset),
             notice.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: inset),
@@ -231,24 +230,18 @@ final class ActivityWindowController: NSWindowController {
         render(resetScroll: false)
     }
 
-    private func configure(_ button: NSButton, symbol: String, label: String, action: Selector) {
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        button.bezelStyle = .rounded
-        button.target = self
-        button.action = action
-        button.toolTip = label
-        button.setAccessibilityLabel(label)
+    @objc private func dayClicked(_ sender: NSSegmentedControl) {
+        switch sender.selectedSegment {
+        case 0: stepDay(by: -1)
+        case 1: changeDay(to: Date())
+        case 2: stepDay(by: 1)
+        default: break
+        }
     }
-
-    @objc private func previousDay() { stepDay(by: -1) }
-
-    @objc private func nextDay() { stepDay(by: 1) }
 
     private func stepDay(by offset: Int) {
         if let date = calendar.date(byAdding: .day, value: offset, to: day) { changeDay(to: date) }
     }
-
-    @objc private func goToToday() { changeDay(to: Date()) }
 
     private func changeDay(to date: Date) {
         day = calendar.startOfDay(for: date)
@@ -265,10 +258,9 @@ final class ActivityWindowController: NSWindowController {
 
         dateLabel.stringValue = day.formatted(.dateTime.weekday(.wide).month(.wide).day().year())
         account.stringValue = feed.map { "@\($0.login) · github.com" } ?? "github.com"
-        previous.isEnabled = feed != nil && day > earliest
-        next.isEnabled = feed != nil && day < current
-        today.isEnabled = day < current
-        refresh.isEnabled = !loading
+        days.setEnabled(feed != nil && day > earliest, forSegment: 0)
+        days.setEnabled(day < current, forSegment: 1)
+        days.setEnabled(feed != nil && day < current, forSegment: 2)
         notice.stringValue = String(localized: "GitHub Events · Up to 300 events from the last 30 days · May appear up to 6 hours late")
 
         let previousOrigin = scroll.contentView.bounds.origin
@@ -305,7 +297,7 @@ final class ActivityWindowController: NSWindowController {
             add(ActivityTimeline(events: events, calendar: calendar, comparison: comparison,
                                  complete: fullDay))
         }
-        window?.contentView?.layoutSubtreeIfNeeded()
+        view.layoutSubtreeIfNeeded()
         let origin = resetScroll ? NSPoint.zero : previousOrigin
         var visibleRect = scroll.contentView.bounds
         visibleRect.origin = origin
@@ -344,6 +336,7 @@ final class ActivityWindowController: NSWindowController {
 }
 
 /// The window sets the available size. Changing the document's preferred size must not resize the window.
+/// (It's placed with an autoresizing mask, so none of its constraints reach the window.)
 private final class ActivityViewport: NSView {
     let content = NSView()
     private lazy var width = content.widthAnchor.constraint(equalToConstant: bounds.width)

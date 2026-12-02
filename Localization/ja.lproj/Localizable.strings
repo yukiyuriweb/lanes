@@ -7,6 +7,9 @@
 "Reload" = "再読み込み";
 "Ask Codex to Review…" = "Codex にレビューを依頼…";
 "Close Window" = "ウインドウを閉じる";
+"New Window" = "新規ウインドウ";
+"New Tab" = "新規タブ";
+"Hide Sidebar" = "サイドバーを非表示";
 "Edit" = "編集";
 "Copy" = "コピー";
 "Select All" = "すべてを選択";
@@ -117,3 +120,15 @@
 "Check your connection and run gh auth status --hostname github.com in Terminal. To sign in, run gh auth login --hostname github.com, then reload." = "接続を確認し、ターミナルで gh auth status --hostname github.com を実行してください。サインインするには gh auth login --hostname github.com を実行し、再読み込みしてください。";
 "Couldn’t load GitHub activity" = "GitHub アクティビティを読み込めませんでした";
 "Check your connection and reload to try again." = "接続を確認してから再読み込みしてください。";
+
+/* Sidebar */
+"GitHub" = "GitHub";
+"Activity" = "アクティビティ";
+"Repositories" = "リポジトリ";
+"Open in New Tab" = "新規タブで開く";
+"Show in Finder" = "Finder に表示";
+"Remove from Sidebar" = "サイドバーから削除";
+"Add Repository…" = "リポジトリを追加…";
+"No Selection" = "選択なし";
+"Choose a repository or GitHub Activity in the sidebar." = "サイドバーでリポジトリか GitHub アクティビティを選んでください。";
+"Day" = "日付";
