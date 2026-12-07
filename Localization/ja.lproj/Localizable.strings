@@ -125,6 +125,9 @@
 "Repositories" = "リポジトリ";
 "Open in New Tab" = "新規タブで開く";
 "Show in Finder" = "Finder に表示";
+"Pin" = "ピン留め";
+"Unpin" = "ピン留めを外す";
+"Pinned" = "ピン留め中";
 "Remove from Sidebar" = "サイドバーから削除";
 "Add Repository…" = "リポジトリを追加…";
 "No Selection" = "選択なし";

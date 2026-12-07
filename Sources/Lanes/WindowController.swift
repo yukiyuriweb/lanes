@@ -46,12 +46,29 @@ enum Repositories {
 
     static var paths: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
 
-    /// The paths in the order the sidebar lists them: by name, then by path.
+    /// The paths in the order the sidebar lists them: pinned ones first, then by name, then by path.
     static var sorted: [String] {
-        paths.sorted {
+        let pinned = self.pinned
+        return paths.sorted {
+            let (pa, pb) = (pinned.contains($0), pinned.contains($1))
+            if pa != pb { return pa }
             let (a, b) = (($0 as NSString).lastPathComponent, ($1 as NSString).lastPathComponent)
             return a == b ? $0 < $1 : a.localizedStandardCompare(b) == .orderedAscending
         }
+    }
+
+    // MARK: Pins
+
+    private static let pinKey = "pinnedRepositories"
+
+    /// The repositories listed before the others.
+    static var pinned: Set<String> { Set(UserDefaults.standard.stringArray(forKey: pinKey) ?? []) }
+
+    static func setPinned(_ path: String, _ pin: Bool) {
+        var all = pinned
+        if pin { all.insert(path) } else { all.remove(path) }
+        UserDefaults.standard.set(all.sorted(), forKey: pinKey)
+        NotificationCenter.default.post(name: didChange, object: nil)
     }
 
     static func add(_ new: [String]) {
@@ -64,6 +81,7 @@ enum Repositories {
 
     static func remove(_ path: String) {
         UserDefaults.standard.set(paths.filter { $0 != path }, forKey: key)
+        UserDefaults.standard.set(pinned.subtracting([path]).sorted(), forKey: pinKey)
         var colors = savedColors
         colors[path] = nil
         UserDefaults.standard.set(colors, forKey: colorKey)

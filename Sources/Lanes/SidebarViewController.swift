@@ -8,14 +8,16 @@ private final class SidebarNode {
     let item: SidebarItem?
     var children: [SidebarNode]
     let toolTip: String?
+    let isPinned: Bool
 
     init(title: String, symbol: String? = nil, image: NSImage? = nil, item: SidebarItem? = nil, children: [SidebarNode] = [],
-         toolTip: String? = nil) {
+         toolTip: String? = nil, isPinned: Bool = false) {
         self.title = title
         self.image = image ?? symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
         self.item = item
         self.children = children
         self.toolTip = toolTip
+        self.isPinned = isPinned
     }
 
     /// A section heading, rather than something to show.
@@ -25,6 +27,23 @@ private final class SidebarNode {
 private extension NSUserInterfaceItemIdentifier {
     static let heading = Self("heading")
     static let row = Self("row")
+}
+
+/// A sidebar row's cell, with a pin at its trailing edge for a pinned repository.
+private final class SidebarCell: NSTableCellView {
+    let pin = NSImageView()
+    /// The text's trailing limit: before the pin when it shows, else the cell's edge, so other rows lose no room to it.
+    var beforePin: NSLayoutConstraint?
+    var beforeEdge: NSLayoutConstraint?
+
+    var isPinned: Bool {
+        get { !pin.isHidden }
+        set {
+            pin.isHidden = !newValue
+            beforeEdge?.isActive = !newValue
+            beforePin?.isActive = newValue
+        }
+    }
 }
 
 /// The sidebar: GitHub Activity, then the repositories.
@@ -44,6 +63,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         column.resizingMask = .autoresizingMask
         outline.addTableColumn(column)
         outline.outlineTableColumn = column
+        outline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         outline.headerView = nil
         outline.style = .sourceList
         outline.floatsGroupRows = false
@@ -68,6 +88,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
     }
 
+    /// Keeps the only column as wide as the sidebar, so names use all of it.
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        outline.sizeLastColumnToFit()
+    }
+
     /// Whether Issues is open to show its repositories, kept across launches (open at first).
     private var issuesExpanded: Bool {
         get { UserDefaults.standard.object(forKey: "sidebarIssuesExpanded") as? Bool ?? true }
@@ -76,11 +102,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private func rebuild() {
         let paths = Repositories.sorted
+        let pinned = Repositories.pinned
         func name(_ path: String) -> String { (path as NSString).lastPathComponent }
         func tip(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
         let issues = SidebarNode(title: String(localized: "Issues"), symbol: "exclamationmark.circle", item: .issues(nil),
                                  children: paths.map {
-                                     SidebarNode(title: name($0), image: Repositories.icon(for: $0), item: .issues($0), toolTip: tip($0))
+                                     SidebarNode(title: name($0), image: Repositories.icon(for: $0), item: .issues($0), toolTip: tip($0),
+                                                 isPinned: pinned.contains($0))
                                  })
         sections = [
             SidebarNode(title: String(localized: "GitHub"), children: [
@@ -88,7 +116,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 issues,
             ]),
             SidebarNode(title: String(localized: "Repositories"), children: paths.map {
-                SidebarNode(title: name($0), image: Repositories.icon(for: $0), item: .repository($0), toolTip: tip($0))
+                SidebarNode(title: name($0), image: Repositories.icon(for: $0), item: .repository($0), toolTip: tip($0),
+                            isPinned: pinned.contains($0))
             }),
         ]
         selectingFromCode = true
@@ -169,23 +198,37 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? SidebarNode else { return nil }
         let id: NSUserInterfaceItemIdentifier = node.isSection ? .heading : .row
-        let cell = outlineView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView ?? makeCell(id)
+        let cell = outlineView.makeView(withIdentifier: id, owner: nil) as? SidebarCell ?? makeCell(id)
         cell.textField?.stringValue = node.title
         cell.imageView?.image = node.image
+        cell.isPinned = node.isPinned
         cell.toolTip = node.toolTip
         return cell
     }
 
-    private func makeCell(_ id: NSUserInterfaceItemIdentifier) -> NSTableCellView {
-        let cell = NSTableCellView()
+    private func makeCell(_ id: NSUserInterfaceItemIdentifier) -> SidebarCell {
+        let cell = SidebarCell()
         cell.identifier = id
         let text = NSTextField(labelWithString: "")
         text.lineBreakMode = .byTruncatingTail
         text.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(text)
         cell.textField = text
+        let pin = cell.pin
+        pin.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: String(localized: "Pinned"))
+        pin.symbolConfiguration = .init(textStyle: .caption1)
+        pin.contentTintColor = .tertiaryLabelColor
+        pin.isHidden = true
+        pin.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pin.setContentHuggingPriority(.required, for: .horizontal)
+        pin.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(pin)
+        cell.beforePin = text.trailingAnchor.constraint(lessThanOrEqualTo: pin.leadingAnchor, constant: -4)
+        cell.beforeEdge = text.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4)
         var constraints = [
-            text.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4),
+            pin.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+            pin.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            cell.beforeEdge!,
             text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ]
         if id == .row {
@@ -226,6 +269,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             if case .repository(let path) = item {
                 menu.addItem(withTitle: String(localized: "Show in Finder"), action: #selector(showInFinder(_:)), keyEquivalent: "")
                     .representedObject = path
+                let pinned = Repositories.pinned.contains(path)
+                menu.addItem(withTitle: pinned ? String(localized: "Unpin") : String(localized: "Pin"),
+                             action: #selector(togglePin(_:)), keyEquivalent: "").representedObject = path
                 menu.addItem(.separator())
                 menu.addItem(withTitle: String(localized: "Remove from Sidebar"), action: #selector(remove(_:)), keyEquivalent: "")
                     .representedObject = path
@@ -244,6 +290,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     @objc private func showInFinder(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    @objc private func togglePin(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        Repositories.setPinned(path, !Repositories.pinned.contains(path))
     }
 
     @objc private func remove(_ sender: NSMenuItem) {
