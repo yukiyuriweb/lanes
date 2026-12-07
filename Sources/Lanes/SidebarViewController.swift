@@ -86,6 +86,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         NotificationCenter.default.addObserver(forName: Repositories.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.repositoriesChanged() }
         }
+        NotificationCenter.default.addObserver(forName: Repositories.pinsDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rebuild() }
+        }
     }
 
     /// Keeps the only column as wide as the sidebar, so names use all of it.
@@ -269,9 +272,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             if case .repository(let path) = item {
                 menu.addItem(withTitle: String(localized: "Show in Finder"), action: #selector(showInFinder(_:)), keyEquivalent: "")
                     .representedObject = path
+            }
+            if let path = item.repositoryPath {
                 let pinned = Repositories.pinned.contains(path)
                 menu.addItem(withTitle: pinned ? String(localized: "Unpin") : String(localized: "Pin"),
                              action: #selector(togglePin(_:)), keyEquivalent: "").representedObject = path
+            }
+            if case .repository(let path) = item {
                 menu.addItem(.separator())
                 menu.addItem(withTitle: String(localized: "Remove from Sidebar"), action: #selector(remove(_:)), keyEquivalent: "")
                     .representedObject = path

@@ -39,6 +39,8 @@ enum SidebarItem: Hashable {
 @MainActor
 enum Repositories {
     static let didChange = Notification.Name("LanesRepositoriesDidChange")
+    /// Posted when only the pins change, which reorders the sidebar but leaves the repositories as they were.
+    static let pinsDidChange = Notification.Name("LanesRepositoryPinsDidChange")
     private static let key = "repositories"
 
     /// Whether the list has been saved before (earlier versions only saved the open tabs).
@@ -68,7 +70,7 @@ enum Repositories {
         var all = pinned
         if pin { all.insert(path) } else { all.remove(path) }
         UserDefaults.standard.set(all.sorted(), forKey: pinKey)
-        NotificationCenter.default.post(name: didChange, object: nil)
+        NotificationCenter.default.post(name: pinsDidChange, object: nil)
     }
 
     static func add(_ new: [String]) {
