@@ -480,8 +480,11 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-        guard let pr = CodexReviewLink.pullRequest(from: link) else { return false }   // false: open it as usual
-        requestCodexReview(pr)
+        guard let request = ReviewLink.request(from: link) else { return false }   // false: open it as usual
+        switch request.reviewer {
+        case .gemini: requestGeminiReview(request.pr)
+        case .codex: requestCodexReview(request.pr)
+        }
         return true
     }
 
@@ -491,13 +494,40 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
         return detailPRs.first { $0.url == url && $0.state == "OPEN" }
     }
 
-    /// The menu command, so the request can be made from the keyboard too.
+    /// The menu commands, so the requests can be made from the keyboard too.
+    @objc func askGeminiToReview(_ sender: Any?) {
+        if let pr = shownOpenPR { requestGeminiReview(pr.url) }
+    }
+
     @objc func askCodexToReview(_ sender: Any?) {
         if let pr = shownOpenPR { requestCodexReview(pr.url) }
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem.action != #selector(askCodexToReview(_:)) || (shownOpenPR.map { !postingReviews.contains($0.url) } ?? false)
+        switch menuItem.action {
+        case #selector(askGeminiToReview(_:)): return shownOpenPR != nil
+        case #selector(askCodexToReview(_:)): return shownOpenPR.map { !postingReviews.contains($0.url) } ?? false
+        default: return true
+        }
+    }
+
+    /// Opens a Ghostty tab in the repository that runs `agy -i "/pr-review <number>"`, so Gemini reviews
+    /// the pull request at `url` with the user's own skill. It's typed into the user's shell rather than run as
+    /// the tab's command, so the shell's PATH finds `agy` and the tab stays open after it exits.
+    private func requestGeminiReview(_ url: String) {
+        guard let repo, let window = view.window,
+              let pr = pullRequests.values.joined().first(where: { $0.url == url }) else { return }
+        let input = "agy -i '/pr-review \(pr.number)'\n"
+        Task.detached {
+            let opened = Ghostty.openTab(in: repo, typing: input)
+            guard !opened else { return }
+            await MainActor.run {
+                let failed = NSAlert()
+                failed.messageText = String(localized: "Couldn’t open Ghostty")
+                failed.informativeText = String(localized: "Check that Ghostty is installed and that Lanes may control it in System Settings > Privacy & Security > Automation.")
+                failed.beginSheetModal(for: window)
+            }
+        }
     }
 
     /// Comments "@codex review" on the pull request at `url`, after the user confirms, then reloads to show it.

@@ -36,6 +36,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>Lanes opens a Ghostty window to ask Gemini to review a pull request.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

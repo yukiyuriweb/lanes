@@ -320,21 +320,26 @@ final class TimelineIcon: NSObject {
 }
 
 /// Links are styled where they're made (`linkStyle`), since the text pane draws them as they are; this lets
-/// the Codex pill keep its own colors.
+/// the review pills keep their own colors.
 let linkStyle: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
 
-/// The link of the "Ask Codex to review" pill: `lanes://codex-review?pr=<PR URL>`.
-enum CodexReviewLink {
-    static func url(for pr: String) -> URL? {
-        var c = URLComponents(string: "lanes://codex-review")
+/// The link of an "Ask … to review" pill: `lanes://<reviewer>-review?pr=<PR URL>`.
+enum ReviewLink {
+    enum Reviewer: String { case gemini, codex }
+
+    static func url(for pr: String, reviewer: Reviewer) -> URL? {
+        var c = URLComponents(string: "lanes://\(reviewer.rawValue)-review")
         c?.queryItems = [URLQueryItem(name: "pr", value: pr)]
         return c?.url
     }
 
-    /// The PR URL if `link` is a pill's link.
-    static func pullRequest(from link: Any) -> String? {
-        guard let url = link as? URL, url.scheme == "lanes", url.host == "codex-review" else { return nil }
-        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "pr" }?.value
+    /// The reviewer and PR URL if `link` is a pill's link.
+    static func request(from link: Any) -> (reviewer: Reviewer, pr: String)? {
+        guard let url = link as? URL, url.scheme == "lanes", let host = url.host, host.hasSuffix("-review"),
+              let reviewer = Reviewer(rawValue: String(host.dropLast("-review".count))),
+              let pr = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "pr" })?.value
+        else { return nil }
+        return (reviewer, pr)
     }
 }
 
@@ -677,20 +682,25 @@ func renderPullRequest(_ pr: PullRequest, dateFormatter: DateFormatter) -> NSAtt
     meta.append(NSAttributedString(string: String(localized: "Open on GitHub"),
                                    attributes: [.font: body, .link: URL(string: pr.url) as Any].merging(linkStyle) { $1 }))
     if pr.state == "OPEN" {
-        // A button-like pill; the space before it is kerned to make room for the pill's left padding.
-        meta.append(NSAttributedString(string: "  ", attributes: [.font: body, .kern: pillPadding(bold).x]))
-        let label = String(localized: "Ask Codex to review").replacingOccurrences(of: " ", with: "\u{00A0}")   // one line
-        let button = NSMutableAttributedString(attributedString: pill(label, color: .systemBlue, font: bold))
-        // A link, so VoiceOver offers it as one and can press it; the controller handles the click.
-        button.addAttributes([.link: CodexReviewLink.url(for: pr.url) as Any,
-                              .toolTip: String(localized: "Comment “@codex review” on this pull request")],
-                             range: NSRange(location: 0, length: button.length))
-        meta.append(button)
+        // Button-like pills; the space before each is kerned to make room for the pill's left padding.
+        // Each is a link, so VoiceOver offers it as one and can press it; the controller handles the click.
+        let pills: [(String, ReviewLink.Reviewer, String)] = [
+            (String(localized: "Ask Gemini to review"), .gemini, String(localized: "Run “/pr-review” for this pull request with Gemini in Ghostty")),
+            (String(localized: "Ask Codex to review"), .codex, String(localized: "Comment “@codex review” on this pull request")),
+        ]
+        for (label, reviewer, toolTip) in pills {
+            meta.append(NSAttributedString(string: "  ", attributes: [.font: body, .kern: pillPadding(bold).x]))
+            let button = NSMutableAttributedString(attributedString: pill(label.replacingOccurrences(of: " ", with: "\u{00A0}"),   // one line
+                                                                          color: .systemBlue, font: bold))
+            button.addAttributes([.link: ReviewLink.url(for: pr.url, reviewer: reviewer) as Any, .toolTip: toolTip],
+                                 range: NSRange(location: 0, length: button.length))
+            meta.append(button)
+        }
     }
     doc.header([(pr.title + " ", .labelColor), ("#\(pr.number)", .secondaryLabelColor)], meta: meta) { style in
         // Room for the pill's left padding, and lines tall enough to hold the pill, which is drawn within them.
         style.firstLineHeadIndent = pillPadding(bold).x
-        style.headIndent = pillPadding(bold).x   // for the Codex pill, should it wrap
+        style.headIndent = pillPadding(bold).x   // for the review pills, should they wrap
         style.minimumLineHeight = bold.ascender - bold.descender + pillPadding(bold).y * 2
         style.lineSpacing = pillPadding(bold).y * 2
     }
