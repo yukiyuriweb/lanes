@@ -515,13 +515,15 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
     /// the pull request at `url` with the user's own skill. It's typed into the user's shell rather than run as
     /// the tab's command, so the shell's PATH finds `agy` and the tab stays open after it exits.
     private func requestGeminiReview(_ url: String) {
-        guard let repo, let window = view.window,
-              let pr = pullRequests.values.joined().first(where: { $0.url == url }) else { return }
+        guard let repo, let pr = pullRequests.values.joined().first(where: { $0.url == url }) else { return }
         let input = "agy -i '/pr-review \(pr.number)'\n"
         Task.detached {
             let opened = Ghostty.openTab(in: repo, typing: input)
             guard !opened else { return }
             await MainActor.run {
+                // The Automation prompt can keep osascript waiting; by then the view may show another
+                // repository or have left its window.
+                guard repo == self.repo, let window = self.view.window, window.isVisible else { return }
                 let failed = NSAlert()
                 failed.messageText = String(localized: "Couldn’t open Ghostty")
                 failed.informativeText = String(localized: "Check that Ghostty is installed and that Lanes may control it in System Settings > Privacy & Security > Automation.")
