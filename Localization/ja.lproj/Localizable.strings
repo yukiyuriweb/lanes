@@ -44,11 +44,11 @@
 "Dismissed" = "却下";
 "Reviewed" = "レビュー";
 "%lld more on GitHub" = "ほか %lld 件は GitHub で";
-"Ask Gemini to review" = "Gemini にレビューを依頼";
+"Ask Gemini to review" = "Gemini レビュー";
 "Run “/pr-review” for this pull request with Gemini in Ghostty" = "Ghostty で Gemini にこのプルリクエストの「/pr-review」を実行させます";
 "Couldn’t open Ghostty" = "Ghostty を開けませんでした";
 "Check that Ghostty is installed and that Lanes may control it in System Settings > Privacy & Security > Automation." = "Ghostty がインストールされていて、システム設定 > プライバシーとセキュリティ > オートメーションで Lanes が Ghostty を操作できるか確認してください。";
-"Ask Codex to review" = "Codex にレビューを依頼";
+"Ask Codex to review" = "Codex レビュー";
 "Comment “@codex review” on this pull request" = "このプルリクエストに「@codex review」とコメントします";
 "Ask Codex to review pull request #%lld?" = "プルリクエスト #%lld のレビューを Codex に依頼しますか？";
 "This posts the comment “@codex review” on GitHub." = "GitHub に「@codex review」というコメントを投稿します。";

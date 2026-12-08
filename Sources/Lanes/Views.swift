@@ -344,7 +344,30 @@ enum ReviewLink {
 }
 
 /// Draws `.pill` text on its rounded background. The label stays text, so it can be copied and VoiceOver reads it.
-final class PillLayoutManager: NSLayoutManager {
+/// It's also its own delegate, to keep each pill on one line.
+final class PillLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
+    override init() {
+        super.init()
+        delegate = self
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        delegate = self
+    }
+
+    /// No line break inside a pill, which is drawn as one rounded rectangle. Japanese text can otherwise break
+    /// between any two characters. Breaks after a space aren't asked about, so `pill` uses no-break spaces.
+    /// A pill wider than the line still breaks, at characters.
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
+        guard let storage = textStorage, charIndex > 0, charIndex < storage.length else { return true }
+        // The longest range: `pill` gives the last character a kern of its own, which splits the attribute run.
+        let paragraph = (storage.string as NSString).paragraphRange(for: NSRange(location: charIndex, length: 0))
+        var range = NSRange()
+        guard storage.attribute(.pill, at: charIndex, longestEffectiveRange: &range, in: paragraph) != nil else { return true }
+        return range.location == charIndex
+    }
+
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
         guard let storage = textStorage else { return }
@@ -393,7 +416,8 @@ private func pillPadding(_ font: NSFont) -> (x: CGFloat, y: CGFloat) {
 /// `text` on a rounded pill of `color`, drawn by `PillLayoutManager`. It must start its paragraph, whose
 /// `firstLineHeadIndent` makes room for the pill's left padding.
 private func pill(_ text: String, color: NSColor, font: NSFont) -> NSAttributedString {
-    let s = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.white, .pill: color])
+    let s = NSMutableAttributedString(string: text.replacingOccurrences(of: " ", with: "\u{00A0}"),   // one line
+                                      attributes: [.font: font, .foregroundColor: NSColor.white, .pill: color])
     s.addAttribute(.kern, value: pillPadding(font).x, range: NSRange(location: s.length - 1, length: 1))
     return s
 }
@@ -690,8 +714,7 @@ func renderPullRequest(_ pr: PullRequest, dateFormatter: DateFormatter) -> NSAtt
         ]
         for (label, reviewer, toolTip) in pills {
             meta.append(NSAttributedString(string: "  ", attributes: [.font: body, .kern: pillPadding(bold).x]))
-            let button = NSMutableAttributedString(attributedString: pill(label.replacingOccurrences(of: " ", with: "\u{00A0}"),   // one line
-                                                                          color: .systemBlue, font: bold))
+            let button = NSMutableAttributedString(attributedString: pill(label, color: .systemBlue, font: bold))
             button.addAttributes([.link: ReviewLink.url(for: pr.url, reviewer: reviewer) as Any, .toolTip: toolTip],
                                  range: NSRange(location: 0, length: button.length))
             meta.append(button)
