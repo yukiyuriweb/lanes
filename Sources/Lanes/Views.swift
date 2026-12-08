@@ -361,8 +361,10 @@ final class PillLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// A pill wider than the line still breaks, at characters.
     func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
         guard let storage = textStorage, charIndex > 0, charIndex < storage.length else { return true }
+        // The longest range: `pill` gives the last character a kern of its own, which splits the attribute run.
+        let paragraph = (storage.string as NSString).paragraphRange(for: NSRange(location: charIndex, length: 0))
         var range = NSRange()
-        guard storage.attribute(.pill, at: charIndex, effectiveRange: &range) != nil else { return true }
+        guard storage.attribute(.pill, at: charIndex, longestEffectiveRange: &range, in: paragraph) != nil else { return true }
         return range.location == charIndex
     }
 
