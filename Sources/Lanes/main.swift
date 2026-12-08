@@ -282,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileMenu.addItem(withTitle: String(localized: "Open…"), action: #selector(openDocument(_:)), keyEquivalent: "o")
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: String(localized: "Reload"), action: #selector(LanesWindowController.reload(_:)), keyEquivalent: "r")
+        fileMenu.addItem(withTitle: String(localized: "Ask Gemini to Review"), action: #selector(LanesWindowController.askGeminiToReview(_:)), keyEquivalent: "")
         fileMenu.addItem(withTitle: String(localized: "Ask Codex to Review…"), action: #selector(LanesWindowController.askCodexToReview(_:)), keyEquivalent: "")
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: String(localized: "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")

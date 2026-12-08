@@ -7,14 +7,14 @@ Every commit's message, refs, date, author and hash are shown in the list at all
 - Commit graph with colored lanes, merges and branch/tag labels
 - Click a commit to see its message, author, committer and parents, and the lines added and deleted in each changed file
 - Selecting a commit opens its pull request, or its message when it has none; switch between them in the capsule above the changed files, each listed with its lines added and deleted, and click a file to see its diff
-- GitHub pull requests on the graph: a `#N` badge on each PR's commit, colored by state, with approval, unresolved review threads and a blue dot for new reviews or comments you haven't opened; select it to read the reviews and comments, or to ask Codex for a review on an open PR (needs the [GitHub CLI](https://cli.github.com), signed in)
+- GitHub pull requests on the graph: a `#N` badge on each PR's commit, colored by state, with approval, unresolved review threads and a blue dot for new reviews or comments you haven't opened; select it to read the reviews and comments, or to ask Gemini or Codex for a review on an open PR (needs the [GitHub CLI](https://cli.github.com), signed in). Asking Gemini opens a [Ghostty](https://ghostty.org) tab in the repository that runs `agy -i "/pr-review <number>"`
 - A daily GitHub activity timeline across repositories, with a fixed 24-hour scale, action counts, and links to GitHub
 - The open issues of every repository in the sidebar in one list, newest activity first, with a blue dot for new comments; select one to read it
 - One window with a sidebar that lists GitHub Activity, Issues and your repositories; hide it to give the graph the whole window
 - Tabs, each showing its own sidebar item (⌘T, ⌘1–⌘9 switch tabs); tabs can be moved into separate windows
 - Written in Swift with AppKit only — no Electron, no dependencies
 
-Lanes leaves your Git repositories untouched. On GitHub, Lanes can post an “@codex review” comment after you confirm.
+Lanes leaves your Git repositories untouched. On GitHub, Lanes can post an “@codex review” comment after you confirm. To ask Gemini, it controls Ghostty, which macOS asks you to allow the first time.
 
 ## Requirements
 

@@ -292,6 +292,10 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
 
     @objc func reload(_ sender: Any?) { current?.reload() }
 
+    @objc func askGeminiToReview(_ sender: Any?) {
+        (current as? RepositoryViewController)?.askGeminiToReview(sender)
+    }
+
     @objc func askCodexToReview(_ sender: Any?) {
         (current as? RepositoryViewController)?.askCodexToReview(sender)
     }
@@ -299,7 +303,7 @@ final class LanesWindowController: NSWindowController, NSWindowDelegate, NSToolb
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(reload(_:)): return current != nil
-        case #selector(askCodexToReview(_:)): return (current as? RepositoryViewController)?.validateMenuItem(menuItem) ?? false
+        case #selector(askGeminiToReview(_:)), #selector(askCodexToReview(_:)): return (current as? RepositoryViewController)?.validateMenuItem(menuItem) ?? false
         default: return true
         }
     }
