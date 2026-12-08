@@ -64,6 +64,8 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
     private var loadingPRs = false { didSet { updateSpinner() } }
     /// Pull requests (by URL) a "@codex review" comment is being posted on.
     private var postingReviews: Set<String> = [] { didSet { updateSpinner() } }
+    /// Pull requests (by URL) a Ghostty tab is being opened for, so repeated clicks open one tab.
+    private var openingGeminiTabs: Set<String> = []
     /// What the text pane shows (a PR, a summary, a diff), so drawing the same thing again, as a reload or a
     /// new text size does, can keep the scroll position. Nil while it shows nothing.
     private var shownItem: String?
@@ -505,7 +507,7 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
-        case #selector(askGeminiToReview(_:)): return shownOpenPR != nil
+        case #selector(askGeminiToReview(_:)): return shownOpenPR.map { !openingGeminiTabs.contains($0.url) } ?? false
         case #selector(askCodexToReview(_:)): return shownOpenPR.map { !postingReviews.contains($0.url) } ?? false
         default: return true
         }
@@ -515,12 +517,15 @@ final class RepositoryViewController: NSViewController, ContentController, NSTab
     /// the pull request at `url` with the user's own skill. It's typed into the user's shell rather than run as
     /// the tab's command, so the shell's PATH finds `agy` and the tab stays open after it exits.
     private func requestGeminiReview(_ url: String) {
-        guard let repo, let pr = pullRequests.values.joined().first(where: { $0.url == url }) else { return }
+        guard let repo, !openingGeminiTabs.contains(url),
+              let pr = pullRequests.values.joined().first(where: { $0.url == url }) else { return }
         let input = "agy -i '/pr-review \(pr.number)'\n"
+        openingGeminiTabs.insert(url)
         Task.detached {
             let opened = Ghostty.openTab(in: repo, typing: input)
-            guard !opened else { return }
             await MainActor.run {
+                self.openingGeminiTabs.remove(url)
+                guard !opened else { return }
                 // The Automation prompt can keep osascript waiting; by then the view may show another
                 // repository or have left its window.
                 guard repo == self.repo, let window = self.view.window, window.isVisible else { return }
