@@ -18,8 +18,8 @@ Lanes leaves your Git repositories untouched. On GitHub, Lanes can post an “@c
 
 ## Requirements
 
-- macOS 26 or later
-- Xcode or the Xcode Command Line Tools (Swift 6.2+)
+- macOS 27 or later
+- Xcode 27 or later (Swift 6.4+)
 
 ## Build
 
